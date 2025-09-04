@@ -702,3 +702,18 @@ x	column_0
 1	1
 2	2
 3	3
+#
+# Bug#35902455: NULL equality safe operator assertion error.
+#
+SELECT (NULL, 1) <=> (VALUES ROW(1, 2), ROW(3, 4) LIMIT 0);
+(NULL, 1) <=> (VALUES ROW(1, 2), ROW(3, 4) LIMIT 0)
+0
+SELECT (1, 2) <=> (VALUES ROW(1, 2), ROW(3, 4) LIMIT 0);
+(1, 2) <=> (VALUES ROW(1, 2), ROW(3, 4) LIMIT 0)
+0
+SELECT (1, 2) <=> (VALUES ROW(1, 2), ROW(3, 4) LIMIT 1);
+(1, 2) <=> (VALUES ROW(1, 2), ROW(3, 4) LIMIT 1)
+1
+SELECT NULL <=> (VALUES ROW(NULL) LIMIT 1);
+NULL <=> (VALUES ROW(NULL) LIMIT 1)
+1

@@ -1,0 +1,113 @@
+--echo #
+--echo # Bug#39661793 Rows from discarded tablespace remain visible after
+--echo #              importing old tablespace
+--echo #
+--echo # DISCARD TABLESPACE leaves the pages of the old tablespace in the buffer
+--echo # pool, together with their AHI entries. IMPORT TABLESPACE reuses the
+--echo # space ID and the index IDs, so an AHI hit could return rows from such a
+--echo # stale page.
+--echo #
+
+--let $MYSQLD_DATADIR = `SELECT @@datadir`
+
+# IMPORT reads the root page of each index through the buffer pool
+# (btr_root_adjust_on_import()), which frees the stale page with the same
+# page number together with its AHI entries. Only stale leaf pages below
+# the root keep their AHI entries, so both indexes of t1 need at least 2
+# leaf pages at every page size. A fixed row count does not work: 2000
+# rows fit k_val in its root page at 32 KiB page size, and both indexes
+# at 64 KiB. A 64 KiB page holds about 4500 k_val records or 2200 PRIMARY
+# records, and the record sizes do not depend on the page size, so
+# @@innodb_page_size / 4 rows (16384 at 64 KiB) give 6 leaf pages for
+# k_val and 8 or 9 for PRIMARY at every page size from 4 KiB to 64 KiB.
+SET @n_rows = @@innodb_page_size DIV 4;
+SET SESSION cte_max_recursion_depth = @n_rows;
+
+CREATE TABLE seq (id INT PRIMARY KEY) ENGINE=InnoDB;
+INSERT INTO seq
+  WITH RECURSIVE s(n) AS
+    (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < @n_rows)
+  SELECT n FROM s;
+
+CREATE TABLE t1 (id INT PRIMARY KEY, val INT, KEY k_val(val)) ENGINE=InnoDB;
+INSERT INTO t1 SELECT id, id FROM seq WHERE id <= 100;
+
+# The exported image must be smaller than t1: 100 rows fit in the root
+# page of each index at every page size, and the imported file has 8
+# pages. IMPORT then does not read any page number of a stale leaf page,
+# and the next page links of the stale k_val leaf pages point past the
+# end of the imported file.
+--echo # Export the table image with rows 1..100.
+FLUSH TABLES t1 FOR EXPORT;
+--copy_file $MYSQLD_DATADIR/test/t1.ibd $MYSQLTEST_VARDIR/tmp/t1.ibd
+--copy_file $MYSQLD_DATADIR/test/t1.cfg $MYSQLTEST_VARDIR/tmp/t1.cfg
+UNLOCK TABLES;
+
+--echo # Update the exported rows and insert rows 101..@n_rows.
+UPDATE t1 SET val = val + 100000;
+INSERT INTO t1 SELECT id, id FROM seq WHERE id > 100;
+
+--echo # Build AHI entries on both indexes.
+--disable_result_log
+--let $i = 5
+while ($i)
+{
+  SELECT STRAIGHT_JOIN COUNT(t1.val) FROM seq JOIN t1 ON t1.id = seq.id;
+  SELECT STRAIGHT_JOIN COUNT(t1.id) FROM seq JOIN t1 FORCE INDEX(k_val)
+    ON t1.val = seq.id;
+  dec $i;
+}
+--enable_result_log
+
+--echo # Flush the pages of t1, so they stay in the buffer pool as clean
+--echo # stale pages after DISCARD.
+SET @old_max_dirty_pages_pct = @@global.innodb_max_dirty_pages_pct;
+SET @old_max_dirty_pages_pct_lwm = @@global.innodb_max_dirty_pages_pct_lwm;
+SET GLOBAL innodb_max_dirty_pages_pct_lwm = 0;
+SET GLOBAL innodb_max_dirty_pages_pct = 0;
+--let $wait_condition = SELECT COUNT(*) = 0 FROM information_schema.innodb_buffer_page WHERE table_name = '`test`.`t1`' AND oldest_modification > 0
+--source include/wait_condition.inc
+SET GLOBAL innodb_max_dirty_pages_pct = @old_max_dirty_pages_pct;
+SET GLOBAL innodb_max_dirty_pages_pct_lwm = @old_max_dirty_pages_pct_lwm;
+
+SELECT index_name, COUNT(*) > 0 AS hashed
+  FROM information_schema.innodb_buffer_page
+  WHERE table_name = '`test`.`t1`' AND is_hashed = 'YES'
+  GROUP BY index_name ORDER BY index_name;
+
+--echo # Import the old table image.
+ALTER TABLE t1 DISCARD TABLESPACE;
+--copy_file $MYSQLTEST_VARDIR/tmp/t1.ibd $MYSQLD_DATADIR/test/t1.ibd
+--copy_file $MYSQLTEST_VARDIR/tmp/t1.cfg $MYSQLD_DATADIR/test/t1.cfg
+ALTER TABLE t1 IMPORT TABLESPACE;
+
+--echo # The stale pages may still have AHI entries.
+# In Percona Server the LRU manager threads keep freeing stale pages from the
+# LRU tail, so they may already be gone here. Do not record the result, the
+# lookups below must not see the discarded rows either way.
+--disable_result_log
+SELECT index_name, COUNT(*) > 0 AS stale_hashed
+  FROM information_schema.innodb_buffer_page
+  WHERE table_name = '`test`.`t1`' AND is_hashed = 'YES'
+  GROUP BY index_name ORDER BY index_name;
+--enable_result_log
+
+--echo # Point lookups on the primary key must not see the discarded rows.
+SELECT * FROM t1 WHERE id = 1;
+SELECT * FROM t1 WHERE id = 100;
+SELECT * FROM t1 WHERE id = 101;
+SELECT * FROM t1 WHERE id = @n_rows;
+SELECT STRAIGHT_JOIN COUNT(*), SUM(t1.val) FROM seq JOIN t1 ON t1.id = seq.id;
+
+--echo # A lookup on the secondary index must not follow the next page link of
+--echo # a stale page, which may point past the end of the imported file.
+SELECT STRAIGHT_JOIN COUNT(*), SUM(t1.val) FROM seq JOIN t1 FORCE INDEX(k_val)
+  ON t1.val = seq.id;
+
+CHECK TABLE t1;
+
+# Cleanup
+DROP TABLE t1, seq;
+SET SESSION cte_max_recursion_depth = DEFAULT;
+--remove_file $MYSQLTEST_VARDIR/tmp/t1.ibd
+--remove_file $MYSQLTEST_VARDIR/tmp/t1.cfg

@@ -1,0 +1,88 @@
+#
+# Bug#39661793 Rows from discarded tablespace remain visible after
+#              importing old tablespace
+#
+# DISCARD TABLESPACE leaves the pages of the old tablespace in the buffer
+# pool, together with their AHI entries. IMPORT TABLESPACE reuses the
+# space ID and the index IDs, so an AHI hit could return rows from such a
+# stale page.
+#
+SET @n_rows = @@innodb_page_size DIV 4;
+SET SESSION cte_max_recursion_depth = @n_rows;
+CREATE TABLE seq (id INT PRIMARY KEY) ENGINE=InnoDB;
+INSERT INTO seq
+WITH RECURSIVE s(n) AS
+(SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < @n_rows)
+SELECT n FROM s;
+CREATE TABLE t1 (id INT PRIMARY KEY, val INT, KEY k_val(val)) ENGINE=InnoDB;
+INSERT INTO t1 SELECT id, id FROM seq WHERE id <= 100;
+# Export the table image with rows 1..100.
+FLUSH TABLES t1 FOR EXPORT;
+UNLOCK TABLES;
+# Update the exported rows and insert rows 101..@n_rows.
+UPDATE t1 SET val = val + 100000;
+INSERT INTO t1 SELECT id, id FROM seq WHERE id > 100;
+# Build AHI entries on both indexes.
+SELECT STRAIGHT_JOIN COUNT(t1.val) FROM seq JOIN t1 ON t1.id = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.id) FROM seq JOIN t1 FORCE INDEX(k_val)
+ON t1.val = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.val) FROM seq JOIN t1 ON t1.id = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.id) FROM seq JOIN t1 FORCE INDEX(k_val)
+ON t1.val = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.val) FROM seq JOIN t1 ON t1.id = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.id) FROM seq JOIN t1 FORCE INDEX(k_val)
+ON t1.val = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.val) FROM seq JOIN t1 ON t1.id = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.id) FROM seq JOIN t1 FORCE INDEX(k_val)
+ON t1.val = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.val) FROM seq JOIN t1 ON t1.id = seq.id;
+SELECT STRAIGHT_JOIN COUNT(t1.id) FROM seq JOIN t1 FORCE INDEX(k_val)
+ON t1.val = seq.id;
+# Flush the pages of t1, so they stay in the buffer pool as clean
+# stale pages after DISCARD.
+SET @old_max_dirty_pages_pct = @@global.innodb_max_dirty_pages_pct;
+SET @old_max_dirty_pages_pct_lwm = @@global.innodb_max_dirty_pages_pct_lwm;
+SET GLOBAL innodb_max_dirty_pages_pct_lwm = 0;
+SET GLOBAL innodb_max_dirty_pages_pct = 0;
+SET GLOBAL innodb_max_dirty_pages_pct = @old_max_dirty_pages_pct;
+SET GLOBAL innodb_max_dirty_pages_pct_lwm = @old_max_dirty_pages_pct_lwm;
+SELECT index_name, COUNT(*) > 0 AS hashed
+FROM information_schema.innodb_buffer_page
+WHERE table_name = '`test`.`t1`' AND is_hashed = 'YES'
+  GROUP BY index_name ORDER BY index_name;
+index_name	hashed
+k_val	1
+PRIMARY	1
+# Import the old table image.
+ALTER TABLE t1 DISCARD TABLESPACE;
+ALTER TABLE t1 IMPORT TABLESPACE;
+# The stale pages may still have AHI entries.
+SELECT index_name, COUNT(*) > 0 AS stale_hashed
+FROM information_schema.innodb_buffer_page
+WHERE table_name = '`test`.`t1`' AND is_hashed = 'YES'
+  GROUP BY index_name ORDER BY index_name;
+# Point lookups on the primary key must not see the discarded rows.
+SELECT * FROM t1 WHERE id = 1;
+id	val
+1	1
+SELECT * FROM t1 WHERE id = 100;
+id	val
+100	100
+SELECT * FROM t1 WHERE id = 101;
+id	val
+SELECT * FROM t1 WHERE id = @n_rows;
+id	val
+SELECT STRAIGHT_JOIN COUNT(*), SUM(t1.val) FROM seq JOIN t1 ON t1.id = seq.id;
+COUNT(*)	SUM(t1.val)
+100	5050
+# A lookup on the secondary index must not follow the next page link of
+# a stale page, which may point past the end of the imported file.
+SELECT STRAIGHT_JOIN COUNT(*), SUM(t1.val) FROM seq JOIN t1 FORCE INDEX(k_val)
+ON t1.val = seq.id;
+COUNT(*)	SUM(t1.val)
+100	5050
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+DROP TABLE t1, seq;
+SET SESSION cte_max_recursion_depth = DEFAULT;

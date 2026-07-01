@@ -1,0 +1,58 @@
+--echo #
+--echo # Bug#36396562 innodb.sdi_compressed test with innodb_doublewrite=OFF
+--echo # causes Assertion failure: buf0buf.cc:3243:!bpage->was_stale()
+--echo #
+
+# Without the doublewrite buffer, pages written by FLUSH TABLES ... FOR EXPORT
+# are not evicted from the buffer pool, so they become stale after
+# ALTER TABLE ... DISCARD TABLESPACE. ALTER TABLE ... IMPORT TABLESPACE reads
+# the SDI of the imported tablespace. The SDI is stored as a single zlib stream
+# in a chain of ZBLOB pages, and all pages of the chain but the first one are
+# read with buf_page_get_zip().
+
+--echo # Import the same tablespace back
+--source suite/innodb/include/sdi_compressed.inc
+
+# The stale pages above have the same content as the imported file, so only
+# the debug assertion notices that they are used. Import the tablespace of
+# another table instead: the SDI of t1 and t2 occupies the same pages, but its
+# content differs, so a stale page of t1 breaks the zlib stream of the SDI of
+# t2.
+--echo # Import the tablespace of another table
+--let $MYSQLD_DATADIR=`SELECT @@datadir`
+CREATE TABLE t1 (
+       `col_1` char(255) DEFAULT NULL,
+       `col_2` varchar(255) DEFAULT NULL,
+       `col_3` longtext,
+       `col_4` longtext,
+       `col_5` longtext,
+       `col_6` longtext,
+       `col_7` longtext,
+       `col_8` longtext,
+       `col_9` longtext,
+       `col_10` longtext,
+       `col_11` int(11),
+       PRIMARY KEY(col_11),
+       KEY k1(col_1(10))
+     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 KEY_BLOCK_SIZE=1 STATS_PERSISTENT=0;
+CREATE TABLE t2 LIKE t1;
+
+FLUSH TABLES t1, t2 FOR EXPORT;
+--echo # Copying exported t2 .ibd
+--copy_file $MYSQLD_DATADIR/test/t2.ibd $MYSQLD_DATADIR/test/t2.ibd.backup
+--copy_file $MYSQLD_DATADIR/test/t2.cfg $MYSQLD_DATADIR/test/t2.cfg.backup
+UNLOCK TABLES;
+DROP TABLE t2;
+
+ALTER TABLE t1 DISCARD TABLESPACE;
+
+--echo # Copying exported t2 .ibd to import into t1
+--move_file $MYSQLD_DATADIR/test/t2.ibd.backup $MYSQLD_DATADIR/test/t1.ibd
+--move_file $MYSQLD_DATADIR/test/t2.cfg.backup $MYSQLD_DATADIR/test/t1.cfg
+
+ALTER TABLE t1 IMPORT TABLESPACE;
+
+# Verify SDI is writable
+ALTER TABLE t1 DROP INDEX k1;
+
+DROP TABLE t1;

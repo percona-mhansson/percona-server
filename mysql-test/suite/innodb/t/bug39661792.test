@@ -1,0 +1,66 @@
+--echo #
+--echo # Bug#39661792 Assertion failure: btr0sea.cc:1082:block->page.id.space() == index->space
+--echo #
+--echo # DISCARD TABLESPACE leaves the pages of the table in the buffer pool, to be
+--echo # freed lazily. These pages can still be in the adaptive hash index. A failed
+--echo # IMPORT TABLESPACE must not change index->space, so that eviction of these
+--echo # pages can still drop their adaptive hash index entries. This applies to
+--echo # all indexes of the table, so both the clustered and a secondary index
+--echo # are used.
+--echo #
+
+CREATE TABLE t1 (id INT PRIMARY KEY, val INT, KEY k_val(val)) ENGINE=InnoDB;
+INSERT INTO t1
+  WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 1000)
+  SELECT n, n FROM seq;
+INSERT INTO t1 SELECT id + 1000, val + 1000 FROM t1;
+
+--echo # Build adaptive hash index entries on the leaf pages of both indexes of t1.
+CREATE TABLE t2 (id INT) ENGINE=InnoDB;
+INSERT INTO t2 SELECT id FROM t1;
+--let $i = 5
+--disable_result_log
+while ($i)
+{
+  SELECT STRAIGHT_JOIN COUNT(t1.val) FROM t2 JOIN t1 ON t1.id = t2.id;
+  SELECT STRAIGHT_JOIN COUNT(t1.id) FROM t2 JOIN t1 FORCE INDEX(k_val) ON t1.val = t2.id;
+  dec $i;
+}
+--enable_result_log
+DROP TABLE t2;
+
+--let $assert_text = Pages of t1.PRIMARY are in the adaptive hash index
+--let $assert_cond = [SELECT COUNT(*) FROM information_schema.innodb_buffer_page WHERE table_name = "`test`.`t1`" AND index_name = "PRIMARY" AND is_hashed = "YES"] > 0
+--source include/assert.inc
+--let $assert_text = Pages of t1.k_val are in the adaptive hash index
+--let $assert_cond = [SELECT COUNT(*) FROM information_schema.innodb_buffer_page WHERE table_name = "`test`.`t1`" AND index_name = "k_val" AND is_hashed = "YES"] > 0
+--source include/assert.inc
+
+ALTER TABLE t1 DISCARD TABLESPACE;
+
+--echo # IMPORT fails, because there is no tablespace file to import.
+call mtr.add_suppression("\\[ERROR\\] .*MY-\\d+.* Operating system error number 2 in a file operation.");
+call mtr.add_suppression("\\[ERROR\\] .*MY-\\d+.* The error means the system cannot find the path specified.");
+call mtr.add_suppression("\\[ERROR\\] .*MY-\\d+.* Trying to import a tablespace, but could not open the tablespace file");
+--error ER_TABLESPACE_MISSING
+ALTER TABLE t1 IMPORT TABLESPACE;
+
+--echo # The failed IMPORT invalidates only the index root pages, so DML must
+--echo # still be rejected because the tablespace is discarded.
+call mtr.add_suppression("\\[ERROR\\] .*MY-\\d+.* The table .* doesn't have a corresponding tablespace, it was discarded.");
+--error ER_TABLESPACE_DISCARDED
+SELECT COUNT(*) FROM t1;
+--error ER_TABLESPACE_DISCARDED
+SELECT id FROM t1 FORCE INDEX(k_val) WHERE val = 5;
+--error ER_TABLESPACE_DISCARDED
+INSERT INTO t1 VALUES (5000, 5000);
+--error ER_TABLESPACE_DISCARDED
+UPDATE t1 SET val = 0 WHERE id = 5;
+--error ER_TABLESPACE_DISCARDED
+DELETE FROM t1 WHERE id = 5;
+
+--echo # Evict the discarded pages of t1, which are still in the adaptive hash
+--echo # index.
+--source suite/innodb/include/evict_everything_from_buffer_pool.inc
+
+DROP TABLE t1;

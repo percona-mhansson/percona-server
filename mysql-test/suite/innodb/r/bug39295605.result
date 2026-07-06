@@ -1,0 +1,128 @@
+# Valid redundant import.
+CREATE TABLE t_ok (
+id INT PRIMARY KEY,
+c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=REDUNDANT;
+INSERT INTO t_ok VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_ok FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_ok DISCARD TABLESPACE;
+ALTER TABLE t_ok IMPORT TABLESPACE;
+SELECT * FROM t_ok;
+id	c
+1	BUG39295605MARKER
+DROP TABLE t_ok;
+# Valid COMPACT import, a record origin equals PAGE_HEAP_TOP.
+CREATE TABLE t_heap_top (
+pk VARCHAR(10) PRIMARY KEY,
+c VARCHAR(10) NULL,
+KEY (c)
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_heap_top VALUES ('', NULL);
+SELECT LENGTH(pk), c FROM t_heap_top FORCE INDEX (c);
+LENGTH(pk)	c
+0	NULL
+FLUSH TABLES t_heap_top FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_heap_top DISCARD TABLESPACE;
+ALTER TABLE t_heap_top IMPORT TABLESPACE;
+SELECT LENGTH(pk), c FROM t_heap_top FORCE INDEX (c);
+LENGTH(pk)	c
+0	NULL
+CHECK TABLE t_heap_top;
+Table	Op	Msg_type	Msg_text
+test.t_heap_top	check	status	OK
+DROP TABLE t_heap_top;
+# Valid REDUNDANT import, a record origin equals PAGE_HEAP_TOP.
+CREATE TABLE t_heap_top (
+pk VARCHAR(10) PRIMARY KEY,
+c VARCHAR(10) NULL,
+KEY (c)
+) ENGINE=InnoDB ROW_FORMAT=REDUNDANT;
+INSERT INTO t_heap_top VALUES ('', NULL);
+SELECT LENGTH(pk), c FROM t_heap_top FORCE INDEX (c);
+LENGTH(pk)	c
+0	NULL
+FLUSH TABLES t_heap_top FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_heap_top DISCARD TABLESPACE;
+ALTER TABLE t_heap_top IMPORT TABLESPACE;
+SELECT LENGTH(pk), c FROM t_heap_top FORCE INDEX (c);
+LENGTH(pk)	c
+0	NULL
+CHECK TABLE t_heap_top;
+Table	Op	Msg_type	Msg_text
+test.t_heap_top	check	status	OK
+DROP TABLE t_heap_top;
+# Redundant next-record offset past the page.
+CREATE TABLE t_next (
+id INT PRIMARY KEY,
+c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=REDUNDANT;
+INSERT INTO t_next VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_next FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_next DISCARD TABLESPACE;
+ALTER TABLE t_next IMPORT TABLESPACE;
+ERROR HY000: Internal error: Cannot reset LSNs in table `test`.`t_next` : Data structure corruption
+DROP TABLE t_next;
+# Redundant field end offset past the page. Next links stay valid.
+CREATE TABLE t_field (
+id INT PRIMARY KEY,
+c VARCHAR(300) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=REDUNDANT;
+INSERT INTO t_field VALUES (1, CONCAT(REPEAT('x', 200), 'BUG39295605MARKER'));
+FLUSH TABLES t_field FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_field DISCARD TABLESPACE;
+ALTER TABLE t_field IMPORT TABLESPACE;
+ERROR HY000: Internal error: Cannot reset LSNs in table `test`.`t_field` : Data structure corruption
+DROP TABLE t_field;
+# Compact record cycle.
+CREATE TABLE t_cycle (
+id INT PRIMARY KEY,
+c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_cycle VALUES (1, 'BUG39295605MARKER'), (2, 'other');
+FLUSH TABLES t_cycle FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_cycle DISCARD TABLESPACE;
+ALTER TABLE t_cycle IMPORT TABLESPACE;
+ERROR HY000: Internal error: Cannot reset LSNs in table `test`.`t_cycle` : Data structure corruption
+DROP TABLE t_cycle;
+# Compact leaf record status changed to a node pointer.
+CREATE TABLE t_status (
+id INT PRIMARY KEY,
+c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_status VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_status FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_status DISCARD TABLESPACE;
+ALTER TABLE t_status IMPORT TABLESPACE;
+ERROR HY000: Internal error: Cannot reset LSNs in table `test`.`t_status` : Data structure corruption
+DROP TABLE t_status;
+# Compact variable-length field claims bytes past the page.
+CREATE TABLE t_len (
+id INT PRIMARY KEY,
+c VARCHAR(300) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_len VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_len FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_len DISCARD TABLESPACE;
+ALTER TABLE t_len IMPORT TABLESPACE;
+ERROR HY000: Internal error: Cannot reset LSNs in table `test`.`t_len` : Data structure corruption
+DROP TABLE t_len;
+# Compact infimum status is not REC_STATUS_INFIMUM.
+CREATE TABLE t_inf (
+id INT PRIMARY KEY,
+c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_inf VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_inf FOR EXPORT;
+UNLOCK TABLES;
+ALTER TABLE t_inf DISCARD TABLESPACE;
+ALTER TABLE t_inf IMPORT TABLESPACE;
+ERROR HY000: Internal error: Cannot reset LSNs in table `test`.`t_inf` : Data structure corruption
+DROP TABLE t_inf;

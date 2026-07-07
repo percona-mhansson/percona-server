@@ -1,0 +1,61 @@
+# ==== Purpose ====
+#
+# Bug#39603374: Rpl_async_conn_failover_add_managed::add_managed_init
+#               validations
+#
+# asynchronous_connection_failover_add_managed() must accept only the
+# managed type "GroupReplication" (exactly 16 bytes, exact content) and
+# reject every other value of the managed-type argument, without adding
+# a row to the asynchronous connection failover configuration.
+#
+# The fix compares the managed type with a length-bounded memcmp() over
+# the 16 bytes "GroupReplication" instead of strcmp(). This test drives
+# the accept path and the reject-by-wrong-content and reject-by-wrong-
+# length paths that the comparison guards.
+#
+# ==== References ====
+#
+# Bug#39603374: Rpl_async_conn_failover_add_managed::add_managed_init
+#               validations
+
+--let $rpl_skip_start_slave = 1
+--source include/master-slave.inc
+
+--source include/rpl_connection_master.inc
+
+--echo # Accept: managed type is exactly "GroupReplication".
+SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplication',
+         'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+--let $assert_text = One managed sender is configured
+--let $assert_cond = [SELECT COUNT(*) c FROM performance_schema.replication_asynchronous_connection_failover_managed, c, 1] = 1
+--source include/assert.inc
+SELECT asynchronous_connection_failover_delete_managed('ch1',
+         'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+
+--echo # Reject: wrong content, same length (16 bytes).
+--error ER_CANT_INITIALIZE_UDF
+SELECT asynchronous_connection_failover_add_managed('ch1', 'NotGroupRepl1234',
+         'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+
+--echo # Reject: lower case, same length (16 bytes).
+--error ER_CANT_INITIALIZE_UDF
+SELECT asynchronous_connection_failover_add_managed('ch1', 'groupreplication',
+         'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+
+--echo # Reject: a prefix of the expected value (15 bytes).
+--error ER_CANT_INITIALIZE_UDF
+SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplicatio',
+         'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+
+--echo # Reject: the expected value with a trailing byte (17 bytes).
+--error ER_CANT_INITIALIZE_UDF
+SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplicationX',
+         'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+
+--echo # No rejected call added a configuration row.
+--let $assert_text = No managed sender is configured after the rejected calls
+--let $assert_cond = [SELECT COUNT(*) c FROM performance_schema.replication_asynchronous_connection_failover_managed, c, 1] = 0
+--source include/assert.inc
+
+--let $rpl_only_running_threads = 1
+--source include/rpl_end.inc

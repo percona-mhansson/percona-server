@@ -1,0 +1,37 @@
+include/master-slave.inc
+Warnings:
+Note	####	Sending passwords in plain text without SSL/TLS is extremely insecure.
+Note	####	Storing MySQL user name or password information in the connection metadata repository is not secure and is therefore not recommended. Please consider using the USER and PASSWORD connection options for START REPLICA; see the 'START REPLICA Syntax' in the MySQL Manual for more information.
+[connection master]
+[connection master]
+# Accept: managed type is exactly "GroupReplication".
+SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplication',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+asynchronous_connection_failover_add_managed('ch1', 'GroupReplication',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60)
+The UDF asynchronous_connection_failover_add_managed() executed successfully.
+include/assert.inc [One managed sender is configured]
+SELECT asynchronous_connection_failover_delete_managed('ch1',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+asynchronous_connection_failover_delete_managed('ch1',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+The UDF asynchronous_connection_failover_delete_managed() executed successfully.
+# Reject: wrong content, same length (16 bytes).
+SELECT asynchronous_connection_failover_add_managed('ch1', 'NotGroupRepl1234',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+ERROR HY000: Can't initialize function 'asynchronous_connection_failover_add_managed'; Wrong value: Managed type must be GroupReplication.
+# Reject: lower case, same length (16 bytes).
+SELECT asynchronous_connection_failover_add_managed('ch1', 'groupreplication',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+ERROR HY000: Can't initialize function 'asynchronous_connection_failover_add_managed'; Wrong value: Managed type must be GroupReplication.
+# Reject: a prefix of the expected value (15 bytes).
+SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplicatio',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+ERROR HY000: Can't initialize function 'asynchronous_connection_failover_add_managed'; Wrong value: Managed type must be GroupReplication.
+# Reject: the expected value with a trailing byte (17 bytes).
+SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplicationX',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+ERROR HY000: Can't initialize function 'asynchronous_connection_failover_add_managed'; Wrong value: Managed type must be GroupReplication.
+# No rejected call added a configuration row.
+include/assert.inc [No managed sender is configured after the rejected calls]
+include/rpl_end.inc

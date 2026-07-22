@@ -1,0 +1,43 @@
+--echo #
+--echo # Bug#39603658: MySQL server 9.7.0 crashes
+--echo #              around Query_expression::ExecuteIteratorQuery
+--echo #
+
+CREATE TABLE t1 (a INT, b INT);
+INSERT INTO t1 VALUES (1, 10), (2, 20), (2, 30), (3, 40);
+
+--echo # Many repeated outer references in the ORDER BY of a correlated set
+--echo # operation must reuse one hidden item in the outer query block
+--echo # instead of overflowing its base_ref_items array.
+let $order_list = b;
+let $i = 300;
+while ($i)
+{
+  let $order_list = $order_list, b;
+  dec $i;
+}
+
+--echo # 301 x "b" in the global ORDER BY of the UNION
+--replace_regex /(b, )+b,/b, b, ..., b,/
+eval SELECT a, b,
+       (SELECT 1 AS x UNION SELECT 2 ORDER BY $order_list, x DESC LIMIT 1) AS s
+FROM t1 GROUP BY a, b ORDER BY a, b;
+
+--echo # Same, with the outer column also referenced inside the UNION
+--echo # members, so the reused reference must yield per-group values.
+--replace_regex /(b, )+b,/b, b, ..., b,/
+eval SELECT a, b,
+       (SELECT b + 1 AS x UNION SELECT b + 2 ORDER BY $order_list, x DESC
+        LIMIT 1) AS s
+FROM t1 GROUP BY a, b ORDER BY a, b;
+
+--echo # Prepared statement, executed twice
+--replace_regex /(b, )+b,/b, b, ..., b,/
+eval PREPARE ps FROM 'SELECT a, b,
+       (SELECT 1 AS x UNION SELECT 2 ORDER BY $order_list, x DESC LIMIT 1) AS s
+FROM t1 GROUP BY a, b ORDER BY a, b';
+EXECUTE ps;
+EXECUTE ps;
+DEALLOCATE PREPARE ps;
+
+DROP TABLE t1;

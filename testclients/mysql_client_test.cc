@@ -23826,6 +23826,125 @@ static void test_bug36686351() {
   mysql_stmt_close(stmt);
 }
 
+/*
+  Bug#39740351: Missing minimum length check in read_binary_datetime
+  causes out of bounds read and field misalignment.
+
+  The client-side debug points make the binary row reader see a
+  one-byte payload length for a temporal column, as a malicious server
+  could send. The reader must reject the value, zero it, flag the bind
+  error and stop a conversion fetch before using the temporary value.
+*/
+
+static void test_bug39740351_one(const char *query,
+                                 enum enum_field_types bind_type,
+                                 enum enum_mysql_timestamp_type time_type,
+                                 const char *dbug_keyword) {
+#ifndef NDEBUG
+  MYSQL_STMT *stmt;
+  MYSQL_BIND my_bind[1];
+  MYSQL_TIME tm;
+  char str_buf[64];
+  ulong str_len;
+  bool error;
+  int rc;
+  char dbug_on[128];
+  char dbug_off[128];
+
+  snprintf(dbug_on, sizeof(dbug_on), "+d,%s", dbug_keyword);
+  snprintf(dbug_off, sizeof(dbug_off), "-d,%s", dbug_keyword);
+
+  /* A well-formed value is decoded without error. */
+  stmt = mysql_simple_prepare(mysql, query);
+  check_stmt(stmt);
+  rc = mysql_stmt_execute(stmt);
+  check_execute(stmt, rc);
+
+  memset(my_bind, 0, sizeof(my_bind));
+  memset(&tm, 0xAA, sizeof(tm));
+  error = false;
+  my_bind[0].buffer_type = bind_type;
+  my_bind[0].buffer = (void *)&tm;
+  my_bind[0].error = &error;
+  rc = mysql_stmt_bind_result(stmt, my_bind);
+  check_execute(stmt, rc);
+
+  rc = mysql_stmt_fetch(stmt);
+  DIE_UNLESS(rc == 0);
+  DIE_UNLESS(!error);
+  DIE_UNLESS(tm.time_type == time_type);
+  mysql_stmt_close(stmt);
+
+  /* Malformed length, no-conversion fetch: value zeroed, error flagged. */
+  stmt = mysql_simple_prepare(mysql, query);
+  check_stmt(stmt);
+  rc = mysql_stmt_execute(stmt);
+  check_execute(stmt, rc);
+
+  memset(&tm, 0xAA, sizeof(tm));
+  error = false;
+  rc = mysql_stmt_bind_result(stmt, my_bind);
+  check_execute(stmt, rc);
+
+  DBUG_SET(dbug_on);
+  rc = mysql_stmt_fetch(stmt);
+  DBUG_SET(dbug_off);
+  DIE_UNLESS(rc == MYSQL_DATA_TRUNCATED);
+  DIE_UNLESS(error);
+  DIE_UNLESS(tm.year == 0 && tm.month == 0 && tm.day == 0);
+  DIE_UNLESS(tm.hour == 0 && tm.minute == 0 && tm.second == 0);
+  DIE_UNLESS(tm.second_part == 0 && !tm.neg);
+  DIE_UNLESS(tm.time_type == time_type);
+  mysql_stmt_close(stmt);
+
+  /* Malformed length, conversion fetch: error flagged, buffer untouched. */
+  stmt = mysql_simple_prepare(mysql, query);
+  check_stmt(stmt);
+  rc = mysql_stmt_execute(stmt);
+  check_execute(stmt, rc);
+
+  memset(my_bind, 0, sizeof(my_bind));
+  memset(str_buf, 0, sizeof(str_buf));
+  str_len = 0;
+  error = false;
+  my_bind[0].buffer_type = MYSQL_TYPE_STRING;
+  my_bind[0].buffer = (void *)str_buf;
+  my_bind[0].buffer_length = sizeof(str_buf);
+  my_bind[0].length = &str_len;
+  my_bind[0].error = &error;
+  rc = mysql_stmt_bind_result(stmt, my_bind);
+  check_execute(stmt, rc);
+
+  DBUG_SET(dbug_on);
+  rc = mysql_stmt_fetch(stmt);
+  DBUG_SET(dbug_off);
+  DIE_UNLESS(rc == MYSQL_DATA_TRUNCATED);
+  DIE_UNLESS(error);
+  DIE_UNLESS(str_buf[0] == 0);
+  DIE_UNLESS(str_len == 0);
+  mysql_stmt_close(stmt);
+#else
+  (void)query;
+  (void)bind_type;
+  (void)time_type;
+  (void)dbug_keyword;
+#endif
+}
+
+static void test_bug39740351() {
+  myheader("test_bug39740351");
+
+  test_bug39740351_one("SELECT CAST('03:04:05' AS TIME)", MYSQL_TYPE_TIME,
+                       MYSQL_TIMESTAMP_TIME,
+                       "simulate_malformed_binary_time_length");
+  test_bug39740351_one("SELECT CAST('2020-01-02' AS DATE)", MYSQL_TYPE_DATE,
+                       MYSQL_TIMESTAMP_DATE,
+                       "simulate_malformed_binary_date_length");
+  test_bug39740351_one("SELECT CAST('2020-01-02 03:04:05' AS DATETIME)",
+                       MYSQL_TYPE_DATETIME, MYSQL_TIMESTAMP_DATETIME,
+                       "simulate_malformed_binary_datetime_length");
+}
+
 static struct my_tests_st my_tests[] = {
     {"test_bug5194", test_bug5194},
     {"disable_query_logs", disable_query_logs},
@@ -24145,6 +24264,7 @@ static struct my_tests_st my_tests[] = {
     {"test_34556764", test_34556764},
     {"test_bug34869076", test_bug34869076},
     {"test_bug34951115", test_bug34951115},
+    {"test_bug39740351", test_bug39740351},
     {"test_bug36891894", test_bug36891894},
     {"test_bug36686351", test_bug36686351},
     {nullptr, nullptr}};

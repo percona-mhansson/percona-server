@@ -1,0 +1,78 @@
+# ==== Purpose ====
+#
+# Bug#39633226: Crash in mysqlbackup page-track UDFs on typed NULL
+#
+# The page-track UDFs of component_mysqlbackup validated the argument
+# count and INT_RESULT type but not the value pointer. A typed SQL NULL
+# such as CAST(NULL AS SIGNED) passes the type check with a null value
+# pointer and the server dereferenced it. Each UDF must now reject the
+# argument (-1) instead of crashing.
+#
+# Every UDF is exercised with a typed NULL in each argument position,
+# both before and while page tracking is active, and
+# mysqlbackup_page_track_get_changed_pages is also exercised with
+# mysqlbackup.backupid set, because that UDF only reaches its argument
+# dereference once a backup id is configured.
+
+--source include/have_component_mysqlbackup.inc
+
+INSTALL COMPONENT "file://component_mysqlbackup";
+
+--echo #
+--echo # mysqlbackup_page_track_set
+--echo #
+SELECT mysqlbackup_page_track_set(CAST(NULL AS SIGNED));
+SELECT mysqlbackup_page_track_set(NULL);
+
+--echo #
+--echo # mysqlbackup_page_track_get_changed_page_count: typed NULL in
+--echo # either or both positions
+--echo #
+SELECT mysqlbackup_page_track_get_changed_page_count(CAST(NULL AS SIGNED), CAST(NULL AS SIGNED));
+SELECT mysqlbackup_page_track_get_changed_page_count(CAST(NULL AS SIGNED), 1);
+SELECT mysqlbackup_page_track_get_changed_page_count(1, CAST(NULL AS SIGNED));
+
+--echo #
+--echo # mysqlbackup_page_track_get_changed_pages without a backup id:
+--echo # rejected before the arguments are read
+--echo #
+SELECT mysqlbackup_page_track_get_changed_pages(CAST(NULL AS SIGNED), CAST(NULL AS SIGNED));
+
+--echo #
+--echo # mysqlbackup_page_track_get_changed_pages with a backup id: the UDF
+--echo # now reaches the argument dereference
+--echo #
+SET GLOBAL mysqlbackup.backupid = '39633226';
+SELECT mysqlbackup_page_track_get_changed_pages(CAST(NULL AS SIGNED), CAST(NULL AS SIGNED));
+SELECT mysqlbackup_page_track_get_changed_pages(CAST(NULL AS SIGNED), 1);
+SELECT mysqlbackup_page_track_get_changed_pages(1, CAST(NULL AS SIGNED));
+
+--echo #
+--echo # The same calls while page tracking is active
+--echo #
+SELECT mysqlbackup_page_track_set(1) > 0 AS tracking_started;
+SELECT mysqlbackup_page_track_get_start_lsn() INTO @start_lsn;
+SELECT mysqlbackup_page_track_get_changed_page_count(CAST(NULL AS SIGNED), CAST(NULL AS SIGNED));
+SELECT mysqlbackup_page_track_get_changed_page_count(@start_lsn, CAST(NULL AS SIGNED));
+SELECT mysqlbackup_page_track_get_changed_page_count(CAST(NULL AS SIGNED), @start_lsn);
+SELECT mysqlbackup_page_track_get_changed_pages(CAST(NULL AS SIGNED), CAST(NULL AS SIGNED));
+SELECT mysqlbackup_page_track_get_changed_pages(@start_lsn, CAST(NULL AS SIGNED));
+SELECT mysqlbackup_page_track_get_changed_pages(CAST(NULL AS SIGNED), @start_lsn);
+SELECT mysqlbackup_page_track_purge_up_to(CAST(NULL AS SIGNED));
+
+--echo # Well-formed arguments still pass the argument check: the UDF goes on
+--echo # to InnoDB, which reports a range error (-3952, not the -1 of a
+--echo # rejected argument) because nothing has been checkpointed yet.
+SELECT mysqlbackup_page_track_get_changed_page_count(@start_lsn, @start_lsn + 1) <> -1 AS valid_args_accepted;
+
+SELECT mysqlbackup_page_track_set(0) > 0 AS tracking_stopped;
+
+--echo #
+--echo # mysqlbackup_page_track_purge_up_to
+--echo #
+SELECT mysqlbackup_page_track_purge_up_to(CAST(NULL AS SIGNED));
+--error ER_CANT_INITIALIZE_UDF
+SELECT mysqlbackup_page_track_purge_up_to('x');
+
+SET GLOBAL mysqlbackup.backupid = DEFAULT;
+UNINSTALL COMPONENT "file://component_mysqlbackup";

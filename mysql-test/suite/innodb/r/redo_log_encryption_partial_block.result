@@ -1,0 +1,82 @@
+# ----------------------------------------------------------------------
+# Setup
+# Creating local configuration file for keyring component: component_keyring_file
+# Creating manifest file for current MySQL server instance
+# Re-starting mysql server with manifest file
+# ----------------------------------------------------------------------
+DO innodb_redo_log_consumer_register();
+SET GLOBAL innodb_monitor_enable = 'log_lsn_current';
+SET GLOBAL innodb_monitor_enable = 'log_lsn_last_flush';
+CREATE TABLE t1 (a INT PRIMARY KEY, b CHAR(64) CHARACTER SET latin1)
+ENGINE = InnoDB STATS_PERSISTENT = 0;
+# Live change from OFF to ON: marker a must stay in plaintext.
+BEGIN;
+# Marker a is at the end of the last partial redo block.
+SET GLOBAL innodb_redo_log_encrypt = ON;
+COMMIT;
+# Live change from ON to OFF: marker b must stay encrypted.
+BEGIN;
+# Marker b is at the end of the last partial redo block.
+SET GLOBAL innodb_redo_log_encrypt = OFF;
+COMMIT;
+# Change from ON to OFF while redo logging is disabled: marker c must
+# stay encrypted.
+SET GLOBAL innodb_redo_log_encrypt = ON;
+BEGIN;
+# Marker c is at the end of the last partial redo block.
+ALTER INSTANCE DISABLE INNODB REDO_LOG;
+SET GLOBAL innodb_redo_log_encrypt = OFF;
+ALTER INSTANCE ENABLE INNODB REDO_LOG;
+COMMIT;
+# Kill the server
+# restart
+# Startup configured OFF after a crash with an encrypted partial block:
+# marker d must stay encrypted, while new redo with marker e is in
+# plaintext.
+DO innodb_redo_log_consumer_register();
+SET GLOBAL innodb_monitor_enable = 'log_lsn_current';
+SET GLOBAL innodb_monitor_enable = 'log_lsn_last_flush';
+SET GLOBAL innodb_redo_log_encrypt = ON;
+BEGIN;
+# Marker d is at the end of the last partial redo block.
+# Kill the server
+# restart
+SELECT @@global.innodb_redo_log_encrypt;
+@@global.innodb_redo_log_encrypt
+0
+DO innodb_redo_log_consumer_register();
+SET GLOBAL innodb_monitor_enable = 'log_lsn_current';
+SET GLOBAL innodb_monitor_enable = 'log_lsn_last_flush';
+INSERT INTO t1 VALUES (1000, REPEAT('e', 64));
+# Startup configured ON after a crash with a plaintext partial block:
+# marker f must stay in plaintext, while new redo with marker g is
+# encrypted.
+SET GLOBAL innodb_redo_log_encrypt = ON;
+SET GLOBAL innodb_redo_log_encrypt = OFF;
+BEGIN;
+# Marker f is at the end of the last partial redo block.
+# Kill the server
+# restart: --innodb_redo_log_encrypt=ON
+SELECT @@global.innodb_redo_log_encrypt;
+@@global.innodb_redo_log_encrypt
+1
+DO innodb_redo_log_consumer_register();
+INSERT INTO t1 VALUES (1001, REPEAT('g', 64));
+# Kill the server
+# restart
+SELECT LEFT(b, 8), COUNT(*) > 0 FROM t1 GROUP BY LEFT(b, 8) ORDER BY 1;
+LEFT(b, 8)	COUNT(*) > 0
+--------	1
+aaaaaaaa	1
+bbbbbbbb	1
+cccccccc	1
+eeeeeeee	1
+gggggggg	1
+DROP TABLE t1;
+# ----------------------------------------------------------------------
+# Teardown
+# Removing manifest file for current MySQL server instance
+# Removing local keyring file for keyring component: component_keyring_file
+# Removing local configuration file for keyring component: component_keyring_file
+# Restarting server without the manifest file
+# ----------------------------------------------------------------------

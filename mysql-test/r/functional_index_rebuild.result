@@ -1,0 +1,82 @@
+#
+# Bug#38305379 ALTER TABLE ... ROW_FORMAT can create invalid keypart
+#
+# In non-strict mode a non-unique key part that is too long for the
+# row format is cut to a prefix with a warning. A prefixed functional
+# key part used to crash the next table rebuild: its Field was a copy
+# made before the generated column expression was parsed, so it had
+# no expression Item.
+SET @saved_sql_mode = @@sql_mode;
+SET sql_mode = "";
+CREATE TABLE t1 (id INT PRIMARY KEY, c VARCHAR(200),
+INDEX fi ((CONCAT(c, "x"))))
+DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
+INSERT INTO t1 VALUES (1, REPEAT("a", 200)), (2, REPEAT("b", 200));
+# The key part is 804 bytes and COMPACT allows 767: cut to a prefix.
+ALTER TABLE t1 ROW_FORMAT=COMPACT;
+Warnings:
+Warning	1071	Specified key was too long; max key length is 767 bytes
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `c` varchar(200) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `fi` ((concat(`c`,_utf8mb4'x'))(191))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=COMPACT
+# Rebuilds that keep the prefixed functional key part.
+ALTER TABLE t1 FORCE;
+Warnings:
+Warning	1071	Specified key was too long; max key length is 767 bytes
+OPTIMIZE TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	optimize	note	Table does not support optimize, doing recreate + analyze instead
+test.t1	optimize	status	OK
+Warnings:
+Warning	1071	Specified key was too long; max key length is 767 bytes
+ALTER TABLE t1 ROW_FORMAT=REDUNDANT, ALGORITHM=COPY;
+Warnings:
+Warning	1071	Specified key was too long; max key length is 767 bytes
+ALTER TABLE t1 ADD COLUMN d INT, FORCE;
+Warnings:
+Warning	1071	Specified key was too long; max key length is 767 bytes
+ALTER TABLE t1 ROW_FORMAT=DYNAMIC;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `c` varchar(200) DEFAULT NULL,
+  `d` int DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `fi` ((concat(`c`,_utf8mb4'x')))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+SELECT id FROM t1 WHERE CONCAT(c, "x") = CONCAT(REPEAT("b", 200), "x");
+id
+2
+DROP TABLE t1;
+SET sql_mode = @saved_sql_mode;
+# A user column named like the functional index' hidden column must
+# not be taken for the functional key part.
+CREATE TABLE t1 (id INT PRIMARY KEY, a INT, INDEX g ((a - 1)));
+INSERT INTO t1 VALUES (1, 1), (2, 2);
+ALTER TABLE t1 RENAME INDEX g TO h, ADD COLUMN `!hidden!g!0!0` INT FIRST;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `!hidden!g!0!0` int DEFAULT NULL,
+  `id` int NOT NULL,
+  `a` int DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `h` (((`a` - 1)))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+SELECT id FROM t1 FORCE INDEX (h) WHERE a - 1 = 1;
+id
+2
+ALTER TABLE t1 FORCE;
+DROP TABLE t1;

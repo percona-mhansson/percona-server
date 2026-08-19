@@ -1,0 +1,29 @@
+INSTALL PLUGIN clone SONAME 'CLONE_PLUGIN';
+SET GLOBAL clone_valid_donor_list = 'HOST:PORT';
+# 1. COM_INIT locator with unknown engine type
+SET GLOBAL DEBUG = '+d,clone_send_invalid_locator_db_type';
+CLONE INSTANCE FROM USER@HOST:PORT IDENTIFIED BY '' DATA DIRECTORY = 'CLONE_DATADIR';
+ERROR 08S01: Got an error reading communication packets
+SET GLOBAL DEBUG = '-d,clone_send_invalid_locator_db_type';
+include/assert_grep.inc [Donor rejected COM_INIT locator with unknown engine type]
+# 2. COM_INIT locator with engine type not supporting clone (MyISAM)
+SET GLOBAL DEBUG = '+d,clone_send_locator_db_type_without_clone_callbacks';
+CLONE INSTANCE FROM USER@HOST:PORT IDENTIFIED BY '' DATA DIRECTORY = 'CLONE_DATADIR';
+ERROR 08S01: Got an error reading communication packets
+SET GLOBAL DEBUG = '-d,clone_send_locator_db_type_without_clone_callbacks';
+include/assert_grep.inc [Donor rejected COM_INIT locator with engine type not supporting clone]
+# 3. COM_ACK locator with unknown engine type
+SET GLOBAL DEBUG = '+d,clone_send_invalid_ack_locator_db_type';
+CLONE INSTANCE FROM USER@HOST:PORT IDENTIFIED BY '' DATA DIRECTORY = 'CLONE_DATADIR';
+KILL QUERY CLONE_CONN_ID;
+SET GLOBAL DEBUG = '-d,clone_send_invalid_ack_locator_db_type';
+# restart
+SET GLOBAL clone_valid_donor_list = 'HOST:PORT';
+# 4. COM_ACK locator with engine type not supporting clone (MyISAM)
+SET GLOBAL DEBUG = '+d,clone_send_ack_locator_db_type_without_clone_callbacks';
+CLONE INSTANCE FROM USER@HOST:PORT IDENTIFIED BY '' DATA DIRECTORY = 'CLONE_DATADIR';
+KILL QUERY CLONE_CONN_ID;
+SET GLOBAL DEBUG = '-d,clone_send_ack_locator_db_type_without_clone_callbacks';
+# restart
+SET GLOBAL clone_valid_donor_list = 'HOST:PORT';
+UNINSTALL PLUGIN clone;

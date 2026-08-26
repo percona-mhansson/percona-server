@@ -1,0 +1,31 @@
+--echo #
+--echo # Bug#35763384: Assertion `m_current_rollup_level >= 0 &&
+--echo #               m_current_rollup_level < m_num_levels'
+--echo #
+--echo # A UNION ALL branch with GROUP BY ... WITH ROLLUP ORDER BY ... LIMIT
+--echo # is streamed into the union result over a Sort. The Sort drains the
+--echo # rollup aggregate in Init() and leaves the join on the temporary
+--echo # table's slice. The streaming iterator must not restore the slice it
+--echo # saw before that, or SUM() nested in an expression is evaluated
+--echo # through the rollup switcher after aggregation has finished.
+--echo # LIMIT is needed: without it the ORDER BY in the branch is removed.
+--echo #
+
+CREATE TABLE t1 (a INT, b INT);
+INSERT INTO t1 VALUES (1,1),(1,2),(2,3);
+
+SELECT 1 AS s
+UNION ALL
+(SELECT SUM(b)+1 AS s FROM t1 GROUP BY a WITH ROLLUP ORDER BY s LIMIT 10);
+
+(SELECT a, SUM(b)+1 AS s, GROUPING(a) AS g FROM t1
+ GROUP BY a WITH ROLLUP ORDER BY s, a LIMIT 10)
+UNION ALL
+(SELECT a, SUM(b)+1 AS s, GROUPING(a) AS g FROM t1
+ GROUP BY a WITH ROLLUP ORDER BY s, a LIMIT 10);
+
+SELECT 'x' AS s
+UNION ALL
+(SELECT CONCAT(SUM(b)) AS s FROM t1 GROUP BY a WITH ROLLUP ORDER BY s LIMIT 10);
+
+DROP TABLE t1;

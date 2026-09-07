@@ -1,0 +1,90 @@
+--echo #
+--echo # Bug#39832186: malicious/MITM MySQL server overflows a 4000-byte stack
+--echo #               array by reporting more than 4000 columns
+--echo # Bug#39832176: malicious/MITM MySQL server overflows a 771-byte stack
+--echo #               buffer via a server-supplied trigger name
+--echo # Bug#39832202: malicious/MITM MySQL server overflows a 386-byte stack
+--echo #               buffer with a server-supplied table name
+--echo #
+--echo # Valid metadata at the mysqldump limits must be dumped and restored.
+--echo # Invalid server metadata is injected in mysqldump_debug_bugs.
+--echo #
+
+let $dump_file = $MYSQLTEST_VARDIR/tmp/bug39832186.sql;
+let $grep_file = $dump_file;
+let $grep_output = boolean;
+
+CREATE DATABASE test_bug39832186;
+USE test_bug39832186;
+
+--echo # Tables with the maximum number of columns supported by the server
+--echo # must be dumped and restored. t1 ends with a generated column, which
+--echo # makes mysqldump list the columns in INSERT. t2 has only ordinary
+--echo # columns, which are dumped with positional INSERT.
+let $columns = c1 TINYINT;
+let $i = 1;
+while ($i < 4095)
+{
+  inc $i;
+  let $columns = $columns, c$i TINYINT;
+}
+--disable_query_log
+eval CREATE TABLE t1 ($columns, c4096 INT AS (c1 + 1) VIRTUAL) ENGINE=MyISAM;
+eval CREATE TABLE t2 ($columns, c4096 TINYINT) ENGINE=MyISAM;
+--enable_query_log
+INSERT INTO t1 (c1, c4001, c4095) VALUES (1, 2, 3);
+INSERT INTO t2 (c1, c4001, c4096) VALUES (1, 2, 3);
+SELECT TABLE_NAME, COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+  WHERE TABLE_SCHEMA = 'test_bug39832186' GROUP BY TABLE_NAME
+  ORDER BY TABLE_NAME;
+
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file test_bug39832186 t1 t2
+--echo t1 INSERT must list the columns:
+let $grep_pattern = INSERT INTO .t1. VALUES;
+--source include/grep_pattern.inc
+--echo t2 INSERT must be positional:
+let $grep_pattern = INSERT INTO .t2. VALUES;
+--source include/grep_pattern.inc
+DROP TABLE t1, t2;
+--exec $MYSQL test_bug39832186 < $dump_file
+SELECT c1, c4000, c4001, c4095, c4096 FROM t1;
+SELECT c1, c4000, c4001, c4095, c4096 FROM t2;
+
+--echo # XML output reads the column metadata in a separate code path. The
+--echo # generated column must be left out of the t1 row data only.
+--exec $MYSQL_DUMP --skip-comments --xml --result-file=$dump_file test_bug39832186 t1 t2
+--echo t1 generated column value must not be dumped:
+let $grep_pattern = <field name="c4096">2</field>;
+--source include/grep_pattern.inc
+--echo t2 last column value must be dumped:
+let $grep_pattern = <field name="c4096">3</field>;
+--source include/grep_pattern.inc
+DROP TABLE t1, t2;
+
+--echo # Identifiers of exactly NAME_LEN bytes (64 characters of 3 bytes each)
+--echo # are valid and must be dumped and restored. The dump is taken without
+--echo # --databases, because SHOW CREATE DATABASE overflows a NAME_LEN buffer
+--echo # in the server for such a database name.
+let $name = ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ;
+eval CREATE DATABASE `$name`;
+eval CREATE TABLE `$name`.`$name` (a INT);
+eval CREATE TRIGGER `$name`.`$name` BEFORE INSERT ON `$name`.`$name`
+  FOR EACH ROW SET NEW.a = NEW.a + 1;
+eval INSERT INTO `$name`.`$name` VALUES (1);
+eval SELECT LENGTH(TRIGGER_SCHEMA), LENGTH(EVENT_OBJECT_TABLE),
+  LENGTH(TRIGGER_NAME) FROM INFORMATION_SCHEMA.TRIGGERS
+  WHERE TRIGGER_SCHEMA = '$name';
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file $name
+eval DROP TABLE `$name`.`$name`;
+--exec $MYSQL $name < $dump_file
+eval INSERT INTO `$name`.`$name` VALUES (10);
+eval SELECT a FROM `$name`.`$name` ORDER BY a;
+eval DROP DATABASE `$name`;
+
+#Cleanup
+--remove_file $dump_file
+DROP DATABASE test_bug39832186;
+USE test;
+
+# remove after Bug#121593 is fixed
+RESET MASTER;

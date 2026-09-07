@@ -1,0 +1,67 @@
+#
+# Bug#39832186: malicious/MITM MySQL server overflows a 4000-byte stack
+#               array by reporting more than 4000 columns
+# Bug#39832176: malicious/MITM MySQL server overflows a 771-byte stack
+#               buffer via a server-supplied trigger name
+# Bug#39832202: malicious/MITM MySQL server overflows a 386-byte stack
+#               buffer with a server-supplied table name
+#
+# Valid metadata at the mysqldump limits must be dumped and restored.
+# Invalid server metadata is injected in mysqldump_debug_bugs.
+#
+CREATE DATABASE test_bug39832186;
+USE test_bug39832186;
+# Tables with the maximum number of columns supported by the server
+# must be dumped and restored. t1 ends with a generated column, which
+# makes mysqldump list the columns in INSERT. t2 has only ordinary
+# columns, which are dumped with positional INSERT.
+INSERT INTO t1 (c1, c4001, c4095) VALUES (1, 2, 3);
+INSERT INTO t2 (c1, c4001, c4096) VALUES (1, 2, 3);
+SELECT TABLE_NAME, COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'test_bug39832186' GROUP BY TABLE_NAME
+ORDER BY TABLE_NAME;
+TABLE_NAME	COUNT(*)
+t1	4096
+t2	4096
+t1 INSERT must list the columns:
+Pattern not found.
+t2 INSERT must be positional:
+Pattern found.
+DROP TABLE t1, t2;
+SELECT c1, c4000, c4001, c4095, c4096 FROM t1;
+c1	c4000	c4001	c4095	c4096
+1	NULL	2	3	2
+SELECT c1, c4000, c4001, c4095, c4096 FROM t2;
+c1	c4000	c4001	c4095	c4096
+1	NULL	2	NULL	3
+# XML output reads the column metadata in a separate code path. The
+# generated column must be left out of the t1 row data only.
+t1 generated column value must not be dumped:
+Pattern not found.
+t2 last column value must be dumped:
+Pattern found.
+DROP TABLE t1, t2;
+# Identifiers of exactly NAME_LEN bytes (64 characters of 3 bytes each)
+# are valid and must be dumped and restored. The dump is taken without
+# --databases, because SHOW CREATE DATABASE overflows a NAME_LEN buffer
+# in the server for such a database name.
+CREATE DATABASE `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`;
+CREATE TABLE `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`.`ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ` (a INT);
+CREATE TRIGGER `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`.`ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ` BEFORE INSERT ON `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`.`ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`
+  FOR EACH ROW SET NEW.a = NEW.a + 1;
+INSERT INTO `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`.`ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ` VALUES (1);
+SELECT LENGTH(TRIGGER_SCHEMA), LENGTH(EVENT_OBJECT_TABLE),
+LENGTH(TRIGGER_NAME) FROM INFORMATION_SCHEMA.TRIGGERS
+WHERE TRIGGER_SCHEMA = 'ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ';
+LENGTH(TRIGGER_SCHEMA)	LENGTH(EVENT_OBJECT_TABLE)	LENGTH(TRIGGER_NAME)
+192	192	192
+DROP TABLE `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`.`ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`;
+INSERT INTO `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`.`ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ` VALUES (10);
+SELECT a FROM `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`.`ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ` ORDER BY a;
+a
+2
+11
+DROP DATABASE `ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ`;
+DROP DATABASE test_bug39832186;
+USE test;
+RESET MASTER;

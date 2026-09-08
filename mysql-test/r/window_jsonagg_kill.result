@@ -1,0 +1,23 @@
+#
+# Bug#37878680: json_arrayagg() over() is too slow and unkillable
+#
+# KILL QUERY must stop buffered window frame processing at the next
+# frame row (bring_back_frame_row), not after the next output row.
+#
+CREATE TABLE t1 (id INT PRIMARY KEY, a INT);
+INSERT INTO t1 WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100)
+SELECT n, n FROM seq;
+# HIT_LIMIT 2 trips if another frame row is visited after the kill.
+SET DEBUG_SYNC = 'window_before_frame_row SIGNAL reached WAIT_FOR go HIT_LIMIT 2';
+SELECT JSON_LENGTH(JSON_ARRAYAGG(a) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)) FROM t1;
+SET DEBUG_SYNC = 'now WAIT_FOR reached';
+KILL QUERY CON1_ID;
+SET DEBUG_SYNC = 'now SIGNAL go';
+ERROR 70100: Query execution was interrupted
+SET DEBUG_SYNC = 'RESET';
+# The connection is still usable.
+SELECT JSON_LENGTH(JSON_ARRAYAGG(a) OVER ()) AS len FROM t1 LIMIT 1;
+len
+100
+SET DEBUG_SYNC = 'RESET';
+DROP TABLE t1;

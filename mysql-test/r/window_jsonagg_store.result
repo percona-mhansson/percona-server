@@ -1,0 +1,95 @@
+#
+# Bug#37878680: json_arrayagg() over() is too slow and unkillable
+# Bug#38973857: Memory is consuming due to JSON_ARRAYAGG function
+#
+# Storing a JSON aggregate into a JSON field must not deep-clone the
+# aggregate DOM for every row (Item_sum_json::save_in_field_inner).
+#
+CREATE TABLE t1 (id INT PRIMARY KEY, g INT, a INT);
+INSERT INTO t1 WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 200)
+SELECT n, n MOD 4, n FROM seq;
+# Stored values, window functions into a JSON column.
+CREATE TABLE t2 (id INT, j JSON, o JSON);
+INSERT INTO t2
+SELECT id,
+JSON_ARRAYAGG(a) OVER w,
+JSON_OBJECTAGG(a, g) OVER w
+FROM t1 WHERE id <= 5
+WINDOW w AS (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW);
+SELECT * FROM t2 ORDER BY id;
+id	j	o
+1	[1]	{"1": 1}
+2	[1, 2]	{"1": 1, "2": 2}
+3	[1, 2, 3]	{"1": 1, "2": 2, "3": 3}
+4	[1, 2, 3, 4]	{"1": 1, "2": 2, "3": 3, "4": 0}
+5	[1, 2, 3, 4, 5]	{"1": 1, "2": 2, "3": 3, "4": 0, "5": 1}
+DELETE FROM t2;
+# Whole-partition frame and an empty frame (NULL).
+INSERT INTO t2
+SELECT id,
+JSON_ARRAYAGG(a) OVER (PARTITION BY g ORDER BY id
+ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING),
+JSON_ARRAYAGG(a) OVER (ORDER BY id ROWS BETWEEN 2 FOLLOWING AND 3 FOLLOWING)
+FROM t1 WHERE id <= 6;
+SELECT * FROM t2 ORDER BY id;
+id	j	o
+1	[1, 5]	[3, 4]
+2	[2, 6]	[4, 5]
+3	[3]	[5, 6]
+4	[4]	[6]
+5	[1, 5]	NULL
+6	[2, 6]	NULL
+DELETE FROM t2;
+# Grouped aggregates, including an empty group result (NULL).
+INSERT INTO t2
+SELECT g, JSON_ARRAYAGG(a), JSON_OBJECTAGG(a, g) FROM t1 WHERE id <= 8 GROUP BY g;
+INSERT INTO t2 SELECT NULL, JSON_ARRAYAGG(a), JSON_OBJECTAGG(a, g) FROM t1 WHERE id < 0;
+SELECT * FROM t2 ORDER BY id;
+id	j	o
+NULL	NULL	NULL
+0	[4, 8]	{"4": 0, "8": 0}
+1	[1, 5]	{"1": 1, "5": 1}
+2	[2, 6]	{"2": 2, "6": 2}
+3	[3, 7]	{"3": 3, "7": 3}
+DROP TABLE t2;
+# CREATE TABLE ... SELECT, and a non-JSON destination column.
+CREATE TABLE t3 AS
+SELECT id, JSON_ARRAYAGG(a) OVER (ORDER BY id) AS j FROM t1 WHERE id <= 3;
+SHOW CREATE TABLE t3;
+Table	Create Table
+t3	CREATE TABLE `t3` (
+  `id` int NOT NULL,
+  `j` json DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT * FROM t3 ORDER BY id;
+id	j
+1	[1]
+2	[1, 2]
+3	[1, 2, 3]
+DROP TABLE t3;
+CREATE TABLE t3 (id INT, t TEXT);
+INSERT INTO t3
+SELECT id, JSON_ARRAYAGG(a) OVER (ORDER BY id) FROM t1 WHERE id <= 3;
+INSERT INTO t3 SELECT g, JSON_ARRAYAGG(a) FROM t1 WHERE id <= 4 GROUP BY g;
+SELECT * FROM t3 ORDER BY id, t;
+id	t
+0	[4]
+1	[1]
+1	[1]
+2	[1, 2]
+2	[2]
+3	[1, 2, 3]
+3	[3]
+DROP TABLE t3;
+# Allocation count for a growing frame over 200 rows. Before the fix
+# every row deep-cloned the aggregate, giving ~200*201/2 element
+# allocations; now it grows linearly with the number of rows.
+CREATE TABLE t2 (id INT, j JSON);
+INSERT INTO t2
+SELECT id, JSON_ARRAYAGG(a) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING) FROM t1;
+SELECT JSON_LENGTH(j) FROM t2 WHERE id = 200;
+JSON_LENGTH(j)
+200
+include/assert.inc [Window JSON_ARRAYAGG into JSON column allocates linearly]
+DROP TABLE t2;
+DROP TABLE t1;

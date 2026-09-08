@@ -1223,3 +1223,45 @@ CALL test2();
 
 DROP PROCEDURE test2;
 DROP TABLE table1;
+
+--echo #
+--echo # Bug#39882731: Prepared window bitwise-aggregate out-of-bounds update
+--echo #
+CREATE TABLE t1 (i INT);
+INSERT INTO t1 VALUES (1), (2), (3);
+
+# An untyped parameter is resolved as VARBINARY(511), which sizes the
+# per-bit counter array of windowed BIT_OR/BIT_AND. A longer value at
+# execution time must be rejected rather than overflow that array.
+PREPARE s_or FROM
+  'SELECT i, HEX(BIT_OR(?) OVER (ORDER BY i)) FROM t1';
+PREPARE s_and FROM
+  'SELECT i, HEX(BIT_AND(?) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)) FROM t1';
+PREPARE s_or_len FROM
+  'SELECT LENGTH(BIT_OR(?) OVER ()) FROM t1 LIMIT 1';
+PREPARE s_grouped FROM 'SELECT LENGTH(BIT_OR(?)) FROM t1';
+
+SET @short = X'0F0F';
+SET @max = REPEAT(X'A5', 511);
+SET @too_long = REPEAT(X'FF', 512);
+
+EXECUTE s_or USING @short;
+EXECUTE s_and USING @short;
+EXECUTE s_or_len USING @max;
+--error ER_INVALID_BITWISE_AGGREGATE_OPERANDS_SIZE
+EXECUTE s_or USING @too_long;
+--error ER_INVALID_BITWISE_AGGREGATE_OPERANDS_SIZE
+EXECUTE s_and USING @too_long;
+--error ER_INVALID_BITWISE_AGGREGATE_OPERANDS_SIZE
+EXECUTE s_or_len USING @too_long;
+# The statements remain usable after the error.
+EXECUTE s_or USING @short;
+EXECUTE s_and USING @short;
+# Non-windowed aggregation has no counter array and is not limited.
+EXECUTE s_grouped USING @too_long;
+
+DEALLOCATE PREPARE s_or;
+DEALLOCATE PREPARE s_and;
+DEALLOCATE PREPARE s_or_len;
+DEALLOCATE PREPARE s_grouped;
+DROP TABLE t1;

@@ -1,0 +1,9 @@
+# Qualified scheme is rejected before the unfiltered loader runs.
+INSTALL COMPONENT 'file.mysql_minimal_chassis://OUTSIDE';
+ERROR HY000: Cannot acquire scheme load service implementation for schema 'file.mysql_minimal_chassis' in specified URN: 'file.mysql_minimal_chassis://OUTSIDE'.
+# Default scheme still loads a component from plugin-dir.
+INSTALL COMPONENT 'file://component_example_component1';
+UNINSTALL COMPONENT 'file://component_example_component1';
+# Default scheme still rejects a library path outside plugin-dir.
+INSTALL COMPONENT 'file://OUTSIDE';
+ERROR HY000: Cannot load component from specified URN: 'file://OUTSIDE'.

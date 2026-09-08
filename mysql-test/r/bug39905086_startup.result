@@ -1,0 +1,6 @@
+CALL mtr.add_suppression("Cannot acquire scheme load service implementation");
+# restart
+# Persisted qualified URN must not load the outside library.
+SELECT @@global.test_component.int_sys_var;
+ERROR HY000: Unknown system variable 'test_component.int_sys_var'
+# restart

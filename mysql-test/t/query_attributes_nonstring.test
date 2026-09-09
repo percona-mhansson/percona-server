@@ -1,0 +1,45 @@
+--source include/no_ps_protocol.inc
+
+--echo #
+--echo # Bug#39838999: mysql_query_attribute_string must reject a non-string
+--echo # argument from init(). Returning success left initid->ptr unset.
+--echo # With a query attribute present, the UDF then dereferenced that NULL
+--echo # buffer in mysql_string_converter::convert_to_buffer.
+--echo #
+
+INSTALL COMPONENT 'file://component_query_attributes';
+
+--echo # string argument still works
+--query_attributes a b
+SELECT mysql_query_attribute_string('a');
+
+--echo # non-string constant. Value 0 is an empty name, so the iterator
+--echo # settles on the first named attribute and the UDF writes the value.
+--query_attributes a b
+--error ER_CANT_INITIALIZE_UDF
+SELECT mysql_query_attribute_string(0);
+
+--echo # non-string NULL
+--query_attributes a b
+--error ER_CANT_INITIALIZE_UDF
+SELECT mysql_query_attribute_string(CAST(NULL AS SIGNED));
+
+--echo # non-string column
+CREATE TABLE t1 (i INT);
+INSERT INTO t1 VALUES (0);
+--query_attributes a b
+--error ER_CANT_INITIALIZE_UDF
+SELECT mysql_query_attribute_string(i) FROM t1;
+DROP TABLE t1;
+
+--echo # decimal argument
+--query_attributes a b
+--error ER_CANT_INITIALIZE_UDF
+SELECT mysql_query_attribute_string(1.5);
+
+--echo # real argument
+--query_attributes a b
+--error ER_CANT_INITIALIZE_UDF
+SELECT mysql_query_attribute_string(0e0);
+
+UNINSTALL COMPONENT 'file://component_query_attributes';

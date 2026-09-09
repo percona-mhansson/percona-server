@@ -1,0 +1,14 @@
+--source include/have_plugin_auth.inc
+
+--echo #
+--echo # Bug#39832236: Heap out-of-bounds write in libmysqlclient MFA handshake.
+--echo # A legal third factor must still succeed. Two factors are not enough:
+--echo # rejecting at MAX_AUTHENTICATION_FACTOR - 2 still lets factor 2 in.
+--echo # This part does not use the debug hook, so Release builds run it.
+--echo #
+
+--source include/bug39832236_setup.inc
+
+--exec $MYSQL --user=mfa39832236 --password=factor1 --password2=factor2 --password3=factor3 --enable-cleartext-plugin -e "SELECT 1" 2>&1
+
+--source include/bug39832236_cleanup.inc

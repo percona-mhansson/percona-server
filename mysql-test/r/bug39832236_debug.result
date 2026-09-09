@@ -1,0 +1,23 @@
+#
+# Bug#39832236: authsm_excess_factor pretends the client is already on
+# the last legal factor (MAX_AUTHENTICATION_FACTOR - 1). The server's
+# AuthNextFactor for the real second factor must then be rejected with
+# CR_MALFORMED_PACKET before current_factor_index walks off
+# client_auth_info[].
+#
+SET @saved_authentication_policy = @@global.authentication_policy;
+SET GLOBAL authentication_policy = 'caching_sha2_password,cleartext_plugin_server,cleartext_plugin_server';
+CREATE USER mfa39832236@localhost
+IDENTIFIED WITH caching_sha2_password BY 'factor1'
+  AND IDENTIFIED WITH cleartext_plugin_server BY 'factor2'
+  AND IDENTIFIED WITH cleartext_plugin_server BY 'factor3';
+mysql: [Warning] Using a password on the command line interface can be insecure.
+
+-------------------------------------------------------
+MYSQL_DEBUG found. libmysql started with the following:
+d,authsm_excess_factor
+-------------------------------------------------------
+
+ERROR 2027 (HY000): Malformed packet
+DROP USER mfa39832236@localhost;
+SET GLOBAL authentication_policy = @saved_authentication_policy;

@@ -1,0 +1,17 @@
+#
+# Bug#39832236: Heap out-of-bounds write in libmysqlclient MFA handshake.
+# A legal third factor must still succeed. Two factors are not enough:
+# rejecting at MAX_AUTHENTICATION_FACTOR - 2 still lets factor 2 in.
+# This part does not use the debug hook, so Release builds run it.
+#
+SET @saved_authentication_policy = @@global.authentication_policy;
+SET GLOBAL authentication_policy = 'caching_sha2_password,cleartext_plugin_server,cleartext_plugin_server';
+CREATE USER mfa39832236@localhost
+IDENTIFIED WITH caching_sha2_password BY 'factor1'
+  AND IDENTIFIED WITH cleartext_plugin_server BY 'factor2'
+  AND IDENTIFIED WITH cleartext_plugin_server BY 'factor3';
+mysql: [Warning] Using a password on the command line interface can be insecure.
+1
+1
+DROP USER mfa39832236@localhost;
+SET GLOBAL authentication_policy = @saved_authentication_policy;

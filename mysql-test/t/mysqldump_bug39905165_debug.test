@@ -1,0 +1,55 @@
+--source include/mysql_have_debug.inc
+
+--echo #
+--echo # Bug#39905165: MySQL mysqldump quote_name stack overflow on
+--echo #               server-supplied table names
+--echo #
+--echo # quote_for_like() gets a table name injected with DBUG:
+--echo # mysqldump_maximum_like_identifier gives NAME_LEN backslashes, the
+--echo # longest name whose LIKE pattern fits the buffer, and
+--echo # mysqldump_oversized_like_identifier one backslash more. Valid names
+--echo # are covered by mysqldump_bug39905165.
+--echo #
+
+let $dump_file = $MYSQLTEST_VARDIR/tmp/bug39905165.sql;
+
+CREATE DATABASE test_bug39905165;
+USE test_bug39905165;
+CREATE TABLE t1 (a INT);
+CREATE TRIGGER trg BEFORE INSERT ON t1 FOR EACH ROW SET NEW.a = NEW.a + 1;
+
+# The maximum-length case in check_if_ignore_table() is deferred: an
+# empty status result leaves table_type uninitialized (a separate bug).
+# Keep oversized-input rejection for that caller below.
+
+--echo # Test the longest name in trigger, XML and table-name lookups.
+--echo # No table matches the injected LIKE patterns. The server rejects
+--echo # SHOW TABLES with that pattern; its error is masked.
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_maximum_like_identifier:f,*dump_triggers_for_table*" test_bug39905165 2>&1
+--echo # Table structure is read with SHOW TABLE STATUS only for XML.
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--exec $MYSQL_DUMP --skip-comments --xml --result-file=$dump_file --debug="d,mysqldump_maximum_like_identifier:f,*get_table_structure*" test_bug39905165 2>&1
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: / /SHOW TABLES LIKE .*/SHOW TABLES LIKE <pattern>': <error>/
+--error 2
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_maximum_like_identifier:f,*get_actual_table_name*" test_bug39905165 t1 2>&1
+
+--echo # A longer name must be rejected in every caller: table status, XML
+--echo # table structure, triggers and the table selected on the command line.
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_oversized_like_identifier:f,*check_if_ignore_table*" test_bug39905165 2>&1
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --xml --result-file=$dump_file --debug="d,mysqldump_oversized_like_identifier:f,*get_table_structure*" test_bug39905165 2>&1
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_oversized_like_identifier:f,*dump_triggers_for_table*" test_bug39905165 2>&1
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_oversized_like_identifier:f,*get_actual_table_name*" test_bug39905165 t1 2>&1
+
+# Cleanup
+--remove_file $dump_file
+DROP DATABASE test_bug39905165;
+USE test;

@@ -169,3 +169,23 @@ a	p	s
 7	NULL	A<L>Z
 DROP TABLE t1;
 #
+# LOAD XML CDATA prefix backtracking
+#
+CREATE TABLE t1 (a VARCHAR(100));
+LOAD XML INFILE 'MYSQLTEST_VARDIR/tmp/loadxml-cdata-prefix.dat' INTO TABLE t1;;
+SELECT * FROM t1;
+a
+NULL
+DROP TABLE t1;
+# Worst case: all 8 bytes of "![CDATA" + mismatch are pushed back, with
+# the default '<row>' / utf8mb4 (old unget stack: 6) and with a 3-byte
+# row tag and single-byte charset (old unget stack: 4).
+CREATE TABLE t1 (id INT, a VARCHAR(100));
+LOAD XML INFILE 'MYSQLTEST_VARDIR/tmp/loadxml-cdata-row.dat' INTO TABLE t1;
+LOAD XML INFILE 'MYSQLTEST_VARDIR/tmp/loadxml-cdata-r.dat' INTO TABLE t1 CHARACTER SET latin1 ROWS IDENTIFIED BY '<r>';
+SELECT * FROM t1 ORDER BY id;
+id	a
+1	x
+2	x
+DROP TABLE t1;
+#

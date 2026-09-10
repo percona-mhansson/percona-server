@@ -1,0 +1,41 @@
+--echo #
+--echo # Bug#39883066: Improve identifier handling during query printing
+--echo #
+--echo # With lower_case_table_names=1, query printing lower-cases table
+--echo # aliases into fixed MAX_ALIAS_NAME (256 byte) stack buffers. Table
+--echo # aliases are not length-capped at parse time, so a long alias used to
+--echo # overflow them.
+--echo #   FROM t1 AS <alias>  -> Table_ref::print
+--echo #   <alias>.a           -> Item_ident::print (table qualifier)
+--echo #
+
+SELECT @@lower_case_table_names;
+
+CREATE TABLE t1 (a INT);
+INSERT INTO t1 VALUES (1), (2);
+
+--echo # Mixed-case alias is still printed in lower case.
+EXPLAIN SELECT MiXeD.a FROM t1 AS MiXeD;
+
+--echo # 255-byte alias fits the inline buffer.
+let $alias= `SELECT REPEAT('y', 255)`;
+--replace_result $alias <alias_255>
+eval EXPLAIN SELECT $alias.a FROM t1 AS $alias;
+SELECT 1;
+
+--echo # 4000-byte alias used to overflow the stack buffers.
+let $alias= `SELECT REPEAT('x', 4000)`;
+--replace_result $alias <alias_4000>
+eval EXPLAIN SELECT $alias.a FROM t1 AS $alias;
+SELECT 1;
+
+--echo # Same 4000-byte alias in a view definition.
+--replace_result $alias <alias_4000>
+eval CREATE VIEW v1 AS SELECT $alias.a FROM t1 AS $alias;
+SELECT LENGTH(VIEW_DEFINITION) > 8000 AS long_alias_kept
+  FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_NAME = 'v1';
+SELECT * FROM v1 ORDER BY a;
+SELECT 1;
+
+DROP VIEW v1;
+DROP TABLE t1;

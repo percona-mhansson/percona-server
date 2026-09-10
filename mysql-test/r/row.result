@@ -639,3 +639,47 @@ WHERE (v1, FALSE) IN
 ((-1, EXISTS (SELECT (-128, 'x', 72) <= (76, 'x', -1))), (-1, 'x'));
 DROP VIEW v3;
 DROP TABLE v0;
+#
+# Bug#39925442 Guard nested ROW field resolution
+#
+#
+# 1. Item_row::fix_fields() checks the stack (upstream fix).
+#    Without the check this returns ER_OPERAND_COLUMNS.
+#
+SET @nested_row = CONCAT(REPEAT('ROW(1, ', 5000), '1', REPEAT(')', 5000));
+SET @query = CONCAT('SELECT 1 FROM DUAL WHERE ', @nested_row, ' IS NULL');
+PREPARE stmt FROM @query;
+#
+# 2. cmp_item_row::allocate_template_comparators() checks the stack.
+#    IN with a column on the left side builds the row comparator
+#    directly. Without the check the server crashes.
+#
+CREATE TABLE t1 (a INT);
+INSERT INTO t1 VALUES (1), (2);
+SET @nested_row = CONCAT(REPEAT('ROW(1, ', 2000), '1', REPEAT(')', 2000));
+SET @nested_column = CONCAT(REPEAT('ROW(1, ', 2000), 'a', REPEAT(')', 2000));
+SET @query = CONCAT('SELECT ', @nested_column, ' IN (', @nested_row, ', ',
+@nested_column, ') FROM t1');
+PREPARE stmt FROM @query;
+DROP TABLE t1;
+#
+# 3. cmp_item::new_comparator() returns nullptr when a nested
+#    cmp_item_row could not be built. No test: case 4 already stops
+#    the statement, so the outcome is the same without this change.
+#
+#
+# 4. Item_func_in::resolve_type() stops when the row comparator could
+#    not be built. A constant IN list is then sorted with comparators
+#    copied from it. Without the check the server crashes.
+#
+SET @query = CONCAT('SELECT ', @nested_row, ' IN (', @nested_row, ', ',
+@nested_row, ')');
+PREPARE stmt FROM @query;
+SET @r = concat(repeat('ROW(1, ', 2000), '1', repeat(')', 2000));
+SET @q = concat('SELECT ', @r, ' = ', @r);
+PREPARE stmt FROM @q;
+# The server is still usable.
+SELECT 1;
+1
+1
+SET @nested_row = NULL, @nested_column = NULL, @query = NULL;

@@ -1,0 +1,60 @@
+#
+# Bug#39883040: MySQL Client - Stack Buffer Overflow via Oversized
+#               RSA Public Key
+#
+# The client RSA-encrypts the password into a MAX_CIPHER_LENGTH (1024
+# byte) buffer. A public key larger than 8192 bits produces a longer
+# ciphertext and must be rejected instead of overflowing that buffer.
+#
+# std_data/rsa_public_key_oversized.pem is an 8200-bit RSA public key
+# (ciphertext 1025 bytes). Generated with:
+#   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:8200 -out priv.pem
+#   openssl pkey -in priv.pem -pubout -out rsa_public_key_oversized.pem
+#
+
+--source include/have_debug.inc
+
+--let $oversized_key = $MYSQL_TEST_DIR/std_data/rsa_public_key_oversized.pem
+--let $valid_key = $MYSQL_TEST_DIR/std_data/rsa_public_key.pem
+--let $out_file = $MYSQLTEST_VARDIR/tmp/bug39883040-non-blocking.out
+
+--disable_warnings
+CREATE USER 'u_async_caching_sha2'@'%' IDENTIFIED WITH caching_sha2_password BY 'abcd';
+--enable_warnings
+
+--echo # Nonblocking (async) client API with an oversized public key
+--echo # must fail cleanly for caching_sha2_password
+--let $async_script = $MYSQLTEST_VARDIR/tmp/bug39883040_async.inc
+--write_file $async_script
+--disable_query_log
+--error 2000
+connect(con_async_caching_sha2,127.0.0.1,u_async_caching_sha2,abcd,test,$MASTER_MYPORT,);
+--echo Async connections with an oversized public key were rejected
+EOF
+--let $async_trace = $MYSQLTEST_VARDIR/tmp/bug39883040_async.trace
+--error 0,1,42
+--exec $MYSQL_TEST --async-client --ssl-mode=DISABLED --server-public-key-path=$oversized_key --debug=d,info:o,$async_trace < $async_script > $out_file 2>&1
+--let SEARCH_FILE = $out_file
+--let SEARCH_PATTERN = Async connection with an oversized public key were rejected
+--source include/search_pattern.inc
+--echo # The rejection must come from the MAX_CIPHER_LENGTH check
+--let SEARCH_FILE = $async_trace
+--let SEARCH_PATTERN = Public key is too large to encrypt password
+--source include/search_pattern.inc
+--remove_file $async_trace
+--remove_file $async_script
+
+--echo # Control: the same async connects with a valid public key succeed
+--let $async_ok_script = $MYSQLTEST_VARDIR/tmp/bug39883040_async_ok.inc
+--write_file $async_ok_script
+--disable_query_log
+connect(con_async_caching_sha2,127.0.0.1,u_async_caching_sha2,abcd,test,$MASTER_MYPORT,);
+disconnect con_async_caching_sha2;
+--echo Async connections with a valid public key succeeded
+EOF
+--exec $MYSQL_TEST --async-client --ssl-mode=DISABLED --server-public-key-path=$valid_key < $async_ok_script 2>&1
+--remove_file $async_ok_script
+
+# Cleanup
+--remove_file $out_file
+DROP USER 'u_async_caching_sha2'@'%';

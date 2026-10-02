@@ -1,0 +1,19 @@
+#
+# Bug#40010973 Missing validation of polygon ring length
+#
+PREPARE stmt FROM 'SELECT ST_AsText(Polygon(?))';
+# A ring whose header claims 0x10000000 points but has no point data.
+# 4 + 0x10000000 * 16 wraps to 4 in 32-bit arithmetic.
+SET @ring = x'00000000010200000000000010';
+EXECUTE stmt USING @ring;
+ERROR 22023: Invalid GIS data provided to function polygon.
+# A ring with fewer than 4 points is still rejected.
+SET @ring = x'00000000010200000003000000';
+EXECUTE stmt USING @ring;
+ERROR 22023: Invalid GIS data provided to function polygon.
+# A valid ring is still accepted.
+SET @ring = ST_GeomFromText('LINESTRING(0 0,1 0,1 1,0 0)');
+EXECUTE stmt USING @ring;
+ST_AsText(Polygon(?))
+POLYGON((0 0,1 0,1 1,0 0))
+DEALLOCATE PREPARE stmt;

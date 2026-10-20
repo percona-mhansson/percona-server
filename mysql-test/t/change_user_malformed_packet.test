@@ -1,0 +1,36 @@
+--source include/have_debug.inc
+
+--echo #
+--echo # Bug#39603366: Out-of-Bounds Read in COM_CHANGE_USER Client Plugin Parsing
+--echo #
+--echo # parse_com_change_user_packet() must not read past the end of the packet
+--echo # when the authentication response length, the database name or the client
+--echo # plugin name is not followed by a NUL terminator inside the packet. The
+--echo # debug keywords move the packet end so that the fields look truncated.
+--echo #
+
+--echo # Authentication response is not followed by the database name
+connect (con1,localhost,root,,);
+SET SESSION debug= '+d,change_user_auth_response_too_short';
+--error ER_UNKNOWN_COM_ERROR
+--change_user
+--disconnect con1
+
+--echo # Database name is not NUL-terminated inside the packet
+connect (con2,localhost,root,,);
+SET SESSION debug= '+d,change_user_db_not_terminated';
+--error ER_UNKNOWN_COM_ERROR
+--change_user
+--disconnect con2
+
+--echo # Client plugin name is not NUL-terminated inside the packet
+connect (con3,localhost,root,,);
+SET SESSION debug= '+d,change_user_plugin_not_terminated';
+--error ER_UNKNOWN_COM_ERROR
+--change_user
+--disconnect con3
+
+--connection default
+--echo # Regular COM_CHANGE_USER still works
+--change_user
+SELECT 1;

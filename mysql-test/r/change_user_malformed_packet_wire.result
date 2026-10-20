@@ -1,0 +1,52 @@
+#
+# Bug#39603366: Out-of-Bounds Read in COM_CHANGE_USER Client Plugin Parsing
+#
+# Send real COM_CHANGE_USER packets over a raw socket, so that the
+# server parses exactly the bytes it received. Every malformed packet
+# must be rejected with ER_UNKNOWN_COM_ERROR (1047) without reading past
+# the end of the packet, and well-formed packets with and without the
+# optional fields must still be accepted.
+#
+# On the server without the fix, the "long database name not terminated"
+# case reads uninitialized memory after the end of the packet, which is
+# reported when the test runs with --valgrind-mysqld.
+#
+call mtr.add_suppression("Plugin mysql_native_password reported");
+CREATE DATABASE wire_db;
+CREATE USER wire_u@'%' IDENTIFIED WITH caching_sha2_password;
+CREATE USER wire_n@'%' IDENTIFIED WITH mysql_native_password;
+GRANT ALL ON wire_db.* TO wire_u@'%', wire_n@'%';
+GRANT SELECT ON performance_schema.* TO wire_u@'%';
+# Malformed packets
+user name not terminated: error 1047
+auth response length past end: error 1047
+auth response up to end, no database: error 1047
+database name not terminated: error 1047
+long database name not terminated: error 1047
+one character set byte, no plugin name: error 1047
+plugin name not terminated: error 1047
+database name not terminated, no CLIENT_PLUGIN_AUTH: error 1047
+# Well-formed packets
+no character set, no CLIENT_PLUGIN_AUTH: ok
+  wire_db,wire_n@%
+one character set byte, no CLIENT_PLUGIN_AUTH: ok
+  wire_db,wire_n@%
+empty database, plugin name: ok
+  NULL,wire_u@%
+database, plugin name and connection attributes: ok
+  wire_db,wire_u@%
+  _client_name,wire_change_user
+  wire_key,wire_value
+# The server is still alive
+SELECT 1;
+1
+1
+# Regular COM_CHANGE_USER to another user and database
+SELECT DATABASE(), CURRENT_USER();
+DATABASE()	CURRENT_USER()
+wire_db	wire_u@%
+SELECT DATABASE(), CURRENT_USER();
+DATABASE()	CURRENT_USER()
+test	root@localhost
+DROP USER wire_u@'%', wire_n@'%';
+DROP DATABASE wire_db;

@@ -1,0 +1,55 @@
+#
+# Renaming more than one foreign key column of a table in one ALTER
+# TABLE, with a table rebuild, must rename the columns of every
+# affected foreign key and keep the foreign keys enforced.
+#
+CREATE TABLE parent (id INT PRIMARY KEY) ENGINE=InnoDB;
+CREATE TABLE t1 (
+id INT NOT NULL PRIMARY KEY,
+p INT,
+KEY kp (p),
+CONSTRAINT t1_self_p FOREIGN KEY (p) REFERENCES t1 (id),
+CONSTRAINT t1_parent FOREIGN KEY (id) REFERENCES parent (id)
+) ENGINE=InnoDB;
+INSERT INTO parent VALUES (1), (2);
+INSERT INTO t1 VALUES (1, NULL);
+ALTER TABLE t1 RENAME COLUMN id TO id2, RENAME COLUMN p TO p2,
+ALGORITHM=INPLACE, FORCE;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id2` int NOT NULL,
+  `p2` int DEFAULT NULL,
+  PRIMARY KEY (`id2`),
+  KEY `kp` (`p2`),
+  CONSTRAINT `t1_parent` FOREIGN KEY (`id2`) REFERENCES `parent` (`id`),
+  CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME,
+REFERENCED_COLUMN_NAME
+FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't1'
+    AND REFERENCED_TABLE_NAME IS NOT NULL
+ORDER BY CONSTRAINT_NAME;
+CONSTRAINT_NAME	COLUMN_NAME	REFERENCED_TABLE_NAME	REFERENCED_COLUMN_NAME
+t1_parent	id2	parent	id
+t1_self_p	p2	t1	id2
+INSERT INTO t1 VALUES (2, 99);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`))
+INSERT INTO t1 VALUES (3, NULL);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_parent` FOREIGN KEY (`id2`) REFERENCES `parent` (`id`))
+# The table and its foreign keys can be loaded after a restart.
+# restart
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id2` int NOT NULL,
+  `p2` int DEFAULT NULL,
+  PRIMARY KEY (`id2`),
+  KEY `kp` (`p2`),
+  CONSTRAINT `t1_parent` FOREIGN KEY (`id2`) REFERENCES `parent` (`id`),
+  CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO t1 VALUES (2, 99);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`))
+DROP TABLE t1, parent;

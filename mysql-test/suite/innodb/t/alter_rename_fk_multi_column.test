@@ -1,0 +1,42 @@
+--echo #
+--echo # Renaming more than one foreign key column of a table in one ALTER
+--echo # TABLE, with a table rebuild, must rename the columns of every
+--echo # affected foreign key and keep the foreign keys enforced.
+--echo #
+
+CREATE TABLE parent (id INT PRIMARY KEY) ENGINE=InnoDB;
+CREATE TABLE t1 (
+  id INT NOT NULL PRIMARY KEY,
+  p INT,
+  KEY kp (p),
+  CONSTRAINT t1_self_p FOREIGN KEY (p) REFERENCES t1 (id),
+  CONSTRAINT t1_parent FOREIGN KEY (id) REFERENCES parent (id)
+) ENGINE=InnoDB;
+
+INSERT INTO parent VALUES (1), (2);
+INSERT INTO t1 VALUES (1, NULL);
+
+ALTER TABLE t1 RENAME COLUMN id TO id2, RENAME COLUMN p TO p2,
+  ALGORITHM=INPLACE, FORCE;
+
+SHOW CREATE TABLE t1;
+SELECT CONSTRAINT_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME,
+       REFERENCED_COLUMN_NAME
+  FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+  WHERE TABLE_SCHEMA = 'test' AND TABLE_NAME = 't1'
+    AND REFERENCED_TABLE_NAME IS NOT NULL
+  ORDER BY CONSTRAINT_NAME;
+
+--error ER_NO_REFERENCED_ROW_2
+INSERT INTO t1 VALUES (2, 99);
+--error ER_NO_REFERENCED_ROW_2
+INSERT INTO t1 VALUES (3, NULL);
+
+--echo # The table and its foreign keys can be loaded after a restart.
+--source include/restart_mysqld.inc
+
+SHOW CREATE TABLE t1;
+--error ER_NO_REFERENCED_ROW_2
+INSERT INTO t1 VALUES (2, 99);
+
+DROP TABLE t1, parent;

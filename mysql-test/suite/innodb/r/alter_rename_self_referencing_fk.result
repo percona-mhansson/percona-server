@@ -1,0 +1,176 @@
+#
+# Rename a column used by a self-referencing foreign key.
+#
+CREATE TABLE t1 (
+c4 INT NOT NULL,
+UNIQUE KEY c1 (c4),
+UNIQUE KEY c4 (c4),
+CONSTRAINT t1_ibfk_1 FOREIGN KEY (c4) REFERENCES t1 (c4)
+) ENGINE=InnoDB;
+Warnings:
+Warning	1831	Duplicate index 'c4' defined on the table 'test.t1'. This is deprecated and will be disallowed in a future release.
+# A plain RENAME COLUMN does not rebuild the table, so it does not
+# reach the code that discards the affected foreign keys.
+ALTER TABLE t1 RENAME COLUMN c4 TO c7;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c7` int NOT NULL,
+  UNIQUE KEY `c1` (`c7`),
+  UNIQUE KEY `c4` (`c7`),
+  CONSTRAINT `t1_ibfk_1` FOREIGN KEY (`c7`) REFERENCES `t1` (`c7`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+# Rebuild the table, so that the foreign keys affected by the rename are
+# discarded from the dictionary cache. The self-referencing foreign key
+# is in both foreign_set and referenced_set, and used to be freed twice.
+ALTER TABLE t1 RENAME COLUMN c7 TO c8, ALGORITHM=INPLACE, FORCE;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c8` int NOT NULL,
+  UNIQUE KEY `c1` (`c8`),
+  UNIQUE KEY `c4` (`c8`),
+  CONSTRAINT `t1_ibfk_1` FOREIGN KEY (`c8`) REFERENCES `t1` (`c8`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO t1 VALUES (1);
+UPDATE t1 SET c8 = 2;
+ERROR 23000: Cannot delete or update a parent row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_ibfk_1` FOREIGN KEY (`c8`) REFERENCES `t1` (`c8`))
+DROP TABLE t1;
+#
+# Rename with CHANGE COLUMN and a rebuild caused by another change.
+#
+CREATE TABLE t1 (
+c4 INT NOT NULL,
+UNIQUE KEY c1 (c4),
+KEY c4 (c4),
+CONSTRAINT t1_ibfk_1 FOREIGN KEY (c4) REFERENCES t1 (c4)
+) ENGINE=InnoDB;
+ALTER TABLE t1 CHANGE c4 c7 INT NOT NULL, ADD COLUMN c8 INT,
+ALGORITHM=INPLACE;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `c7` int NOT NULL,
+  `c8` int DEFAULT NULL,
+  UNIQUE KEY `c1` (`c7`),
+  KEY `c4` (`c7`),
+  CONSTRAINT `t1_ibfk_1` FOREIGN KEY (`c7`) REFERENCES `t1` (`c7`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE t1;
+#
+# Composite self-referencing foreign key, where the renamed column is
+# both a referencing and a referenced column of the same constraint.
+#
+CREATE TABLE t1 (
+a INT NOT NULL,
+b INT NOT NULL,
+UNIQUE KEY ab (a, b),
+KEY ba (b, a),
+CONSTRAINT t1_cross FOREIGN KEY (b, a) REFERENCES t1 (a, b)
+) ENGINE=InnoDB;
+ALTER TABLE t1 RENAME COLUMN a TO a2, ALGORITHM=INPLACE, FORCE;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `a2` int NOT NULL,
+  `b` int NOT NULL,
+  UNIQUE KEY `ab` (`a2`,`b`),
+  KEY `ba` (`b`,`a2`),
+  CONSTRAINT `t1_cross` FOREIGN KEY (`b`, `a2`) REFERENCES `t1` (`a2`, `b`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+DROP TABLE t1;
+#
+# Self-referencing foreign keys mixed with foreign keys to and from other
+# tables, all affected by one rename with a rebuild.
+#
+CREATE TABLE parent (id INT PRIMARY KEY) ENGINE=InnoDB;
+CREATE TABLE t1 (
+id INT NOT NULL PRIMARY KEY,
+p INT,
+q INT,
+KEY kp (p),
+KEY kq (q),
+CONSTRAINT t1_self_p FOREIGN KEY (p) REFERENCES t1 (id),
+CONSTRAINT t1_self_q FOREIGN KEY (q) REFERENCES t1 (id)
+ON DELETE CASCADE,
+CONSTRAINT t1_parent FOREIGN KEY (id) REFERENCES parent (id)
+) ENGINE=InnoDB;
+CREATE TABLE child (
+c INT,
+KEY kc (c),
+CONSTRAINT child_t1 FOREIGN KEY (c) REFERENCES t1 (id)
+ON UPDATE CASCADE
+) ENGINE=InnoDB;
+INSERT INTO parent VALUES (1), (2), (3), (4), (5);
+INSERT INTO t1 VALUES (1, NULL, NULL), (2, 1, NULL), (3, NULL, 1), (5, NULL, 3);
+INSERT INTO child VALUES (1), (2);
+# Rename the column referenced by all of them, and the referencing
+# columns of the self-referencing ones, in one statement.
+ALTER TABLE t1 RENAME COLUMN id TO id2, RENAME COLUMN p TO p2,
+RENAME COLUMN q TO q2, ALGORITHM=INPLACE, FORCE;
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id2` int NOT NULL,
+  `p2` int DEFAULT NULL,
+  `q2` int DEFAULT NULL,
+  PRIMARY KEY (`id2`),
+  KEY `kp` (`p2`),
+  KEY `kq` (`q2`),
+  CONSTRAINT `t1_parent` FOREIGN KEY (`id2`) REFERENCES `parent` (`id`),
+  CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`),
+  CONSTRAINT `t1_self_q` FOREIGN KEY (`q2`) REFERENCES `t1` (`id2`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SHOW CREATE TABLE child;
+Table	Create Table
+child	CREATE TABLE `child` (
+  `c` int DEFAULT NULL,
+  KEY `kc` (`c`),
+  CONSTRAINT `child_t1` FOREIGN KEY (`c`) REFERENCES `t1` (`id2`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+# The foreign keys of t1 are still enforced after the rename.
+INSERT INTO t1 VALUES (6, NULL, NULL);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_parent` FOREIGN KEY (`id2`) REFERENCES `parent` (`id`))
+INSERT INTO t1 VALUES (4, 9, NULL);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`))
+INSERT INTO t1 VALUES (4, NULL, 9);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_self_q` FOREIGN KEY (`q2`) REFERENCES `t1` (`id2`) ON DELETE CASCADE)
+DELETE FROM t1 WHERE id2 = 1;
+ERROR 23000: Cannot delete or update a parent row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`))
+# ON DELETE CASCADE through the renamed self-referencing column.
+DELETE FROM t1 WHERE id2 = 3;
+SELECT * FROM t1 ORDER BY id2;
+id2	p2	q2
+1	NULL	NULL
+2	1	NULL
+# The renamed foreign keys survive a restart, including the one of the
+# child table (see innodb.alter_rename_fk_rebuild_enforced for the
+# same check without a restart).
+# restart
+SHOW CREATE TABLE t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id2` int NOT NULL,
+  `p2` int DEFAULT NULL,
+  `q2` int DEFAULT NULL,
+  PRIMARY KEY (`id2`),
+  KEY `kp` (`p2`),
+  KEY `kq` (`q2`),
+  CONSTRAINT `t1_parent` FOREIGN KEY (`id2`) REFERENCES `parent` (`id`),
+  CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`),
+  CONSTRAINT `t1_self_q` FOREIGN KEY (`q2`) REFERENCES `t1` (`id2`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SHOW CREATE TABLE child;
+Table	Create Table
+child	CREATE TABLE `child` (
+  `c` int DEFAULT NULL,
+  KEY `kc` (`c`),
+  CONSTRAINT `child_t1` FOREIGN KEY (`c`) REFERENCES `t1` (`id2`) ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+INSERT INTO t1 VALUES (4, 9, NULL);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`t1`, CONSTRAINT `t1_self_p` FOREIGN KEY (`p2`) REFERENCES `t1` (`id2`))
+INSERT INTO child VALUES (9);
+ERROR 23000: Cannot add or update a child row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_t1` FOREIGN KEY (`c`) REFERENCES `t1` (`id2`) ON UPDATE CASCADE)
+DELETE FROM t1 WHERE id2 = 2;
+ERROR 23000: Cannot delete or update a parent row: a foreign key constraint fails (`test`.`child`, CONSTRAINT `child_t1` FOREIGN KEY (`c`) REFERENCES `t1` (`id2`) ON UPDATE CASCADE)
+DROP TABLE child, t1, parent;

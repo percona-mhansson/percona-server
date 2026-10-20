@@ -1,0 +1,155 @@
+--echo #
+--echo # Bug#39911722: incorrect account selection via CIDR host masks
+--echo #
+--echo # calc_cidr_mask() left bits above bit 31 set in the (long) mask, so
+--echo # overlapping CIDR host entries were ordered wrongly and the less
+--echo # specific entry was selected before the more specific one.
+--echo #
+
+--source include/count_sessions.inc
+
+CREATE USER 'cidr_u'@'127.0.0.0/8';
+CREATE USER 'cidr_u'@'127.0.0.0/16';
+CREATE USER 'cidr_u'@'127.0.0.1/32';
+GRANT ALL ON test.* TO 'cidr_u'@'127.0.0.0/8';
+GRANT ALL ON test.* TO 'cidr_u'@'127.0.0.0/16';
+GRANT ALL ON test.* TO 'cidr_u'@'127.0.0.1/32';
+FLUSH PRIVILEGES;
+
+--echo # The most specific matching entry (/32) must be selected.
+connect (con1,127.0.0.1,cidr_u,,test,$MASTER_MYPORT,);
+SELECT CURRENT_USER();
+disconnect con1;
+connection default;
+
+DROP USER 'cidr_u'@'127.0.0.1/32';
+FLUSH PRIVILEGES;
+
+--echo # Now /16 is more specific than /8 and must be selected.
+connect (con2,127.0.0.1,cidr_u,,test,$MASTER_MYPORT,);
+SELECT CURRENT_USER();
+disconnect con2;
+connection default;
+
+DROP USER 'cidr_u'@'127.0.0.0/16';
+FLUSH PRIVILEGES;
+
+--echo # Only /8 is left.
+connect (con3,127.0.0.1,cidr_u,,test,$MASTER_MYPORT,);
+SELECT CURRENT_USER();
+disconnect con3;
+connection default;
+
+DROP USER 'cidr_u'@'127.0.0.0/8';
+
+--echo #
+--echo # Database level privileges are ordered with the same comparator.
+--echo # Selecting the /8 account would grant SELECT and deny INSERT.
+--echo #
+CREATE DATABASE cidr_db;
+CREATE TABLE cidr_db.t1 (a INT);
+CREATE USER 'cidr_u'@'127.0.0.0/8';
+CREATE USER 'cidr_u'@'127.0.0.1/32';
+GRANT SELECT ON cidr_db.* TO 'cidr_u'@'127.0.0.0/8';
+GRANT INSERT ON cidr_db.* TO 'cidr_u'@'127.0.0.1/32';
+FLUSH PRIVILEGES;
+
+connect (con4,127.0.0.1,cidr_u,,test,$MASTER_MYPORT,);
+SELECT CURRENT_USER();
+INSERT INTO cidr_db.t1 VALUES (1);
+# The client host is 127.0.0.1 with --skip-name-resolve.
+--replace_regex /@'127\.0\.0\.1'/@'localhost'/
+--error ER_TABLEACCESS_DENIED_ERROR
+SELECT * FROM cidr_db.t1;
+disconnect con4;
+connection default;
+
+DROP USER 'cidr_u'@'127.0.0.0/8', 'cidr_u'@'127.0.0.1/32';
+
+--echo #
+--echo # Accounts and grants added without FLUSH PRIVILEGES are inserted into
+--echo # the sorted caches one by one. Create them from the most specific one.
+--echo #
+CREATE USER 'cidr_u'@'127.0.0.1/32';
+CREATE USER 'cidr_u'@'127.0.0.0/16';
+CREATE USER 'cidr_u'@'127.0.0.0/8';
+GRANT INSERT ON cidr_db.* TO 'cidr_u'@'127.0.0.1/32';
+GRANT SELECT ON cidr_db.* TO 'cidr_u'@'127.0.0.0/8';
+
+connect (con5,127.0.0.1,cidr_u,,test,$MASTER_MYPORT,);
+SELECT CURRENT_USER();
+INSERT INTO cidr_db.t1 VALUES (2);
+# The client host is 127.0.0.1 with --skip-name-resolve.
+--replace_regex /@'127\.0\.0\.1'/@'localhost'/
+--error ER_TABLEACCESS_DENIED_ERROR
+SELECT * FROM cidr_db.t1;
+disconnect con5;
+connection default;
+
+DROP USER 'cidr_u'@'127.0.0.1/32', 'cidr_u'@'127.0.0.0/16',
+          'cidr_u'@'127.0.0.0/8';
+SELECT * FROM cidr_db.t1 ORDER BY a;
+DROP DATABASE cidr_db;
+
+--echo #
+--echo # CIDR entries mixed with netmask, wildcard and exact IP entries.
+--echo #
+CREATE USER 'cidr_u'@'127.0.0.0/255.0.0.0';
+CREATE USER 'cidr_u'@'127.0.0.0/8';
+CREATE USER 'cidr_u'@'127.0.0.0/24';
+CREATE USER 'cidr_u'@'%';
+
+--echo # The longest CIDR prefix (/24) must be selected.
+connect (con6,127.0.0.1,cidr_u,,test,$MASTER_MYPORT,);
+SELECT CURRENT_USER();
+disconnect con6;
+connection default;
+
+--echo # An exact IP entry is more specific than any mask.
+CREATE USER 'cidr_u'@'127.0.0.1';
+connect (con7,127.0.0.1,cidr_u,,test,$MASTER_MYPORT,);
+SELECT CURRENT_USER();
+disconnect con7;
+connection default;
+
+DROP USER 'cidr_u'@'127.0.0.0/255.0.0.0', 'cidr_u'@'127.0.0.0/8',
+          'cidr_u'@'127.0.0.0/24', 'cidr_u'@'%', 'cidr_u'@'127.0.0.1';
+
+--echo #
+--echo # Proxy privileges are ordered with the same comparator.
+--echo #
+SET @saved_check_proxy_users = @@global.check_proxy_users;
+SET @saved_native_proxy_users = @@global.mysql_native_password_proxy_users;
+SET GLOBAL check_proxy_users = ON;
+SET GLOBAL mysql_native_password_proxy_users = ON;
+
+CREATE USER 'cidr_p'@'127.0.0.0/8' IDENTIFIED WITH mysql_native_password;
+CREATE USER 'cidr_p'@'127.0.0.1/32' IDENTIFIED WITH mysql_native_password;
+CREATE USER 'cidr_t8'@'%', 'cidr_t32'@'%';
+GRANT PROXY ON 'cidr_t8'@'%' TO 'cidr_p'@'127.0.0.0/8';
+GRANT PROXY ON 'cidr_t32'@'%' TO 'cidr_p'@'127.0.0.1/32';
+FLUSH PRIVILEGES;
+
+connect (con8,127.0.0.1,cidr_p,,test,$MASTER_MYPORT,);
+SELECT CURRENT_USER(), @@proxy_user;
+disconnect con8;
+connection default;
+
+DROP USER 'cidr_p'@'127.0.0.0/8', 'cidr_p'@'127.0.0.1/32',
+          'cidr_t8'@'%', 'cidr_t32'@'%';
+SET GLOBAL check_proxy_users = @saved_check_proxy_users;
+SET GLOBAL mysql_native_password_proxy_users = @saved_native_proxy_users;
+
+--echo #
+--echo # A /0 prefix gives an all-zero mask. Such an entry matches no client
+--echo # address, as upstream. Before the fix it matched every IPv4 client.
+--echo #
+CREATE USER 'cidr_u'@'0.0.0.0/0';
+--replace_regex /@'127\.0\.0\.1'/@'localhost'/
+--replace_result $MASTER_MYSOCK MASTER_SOCKET $MASTER_MYPORT MASTER_PORT
+--error ER_ACCESS_DENIED_ERROR
+connect (con9,127.0.0.1,cidr_u,,test,$MASTER_MYPORT,);
+connection default;
+DROP USER 'cidr_u'@'0.0.0.0/0';
+
+--source include/wait_until_count_sessions.inc

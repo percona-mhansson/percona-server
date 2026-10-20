@@ -1,0 +1,117 @@
+#
+# Bug#39911722: incorrect account selection via CIDR host masks
+#
+# calc_cidr_mask() left bits above bit 31 set in the (long) mask, so
+# overlapping CIDR host entries were ordered wrongly and the less
+# specific entry was selected before the more specific one.
+#
+CREATE USER 'cidr_u'@'127.0.0.0/8';
+CREATE USER 'cidr_u'@'127.0.0.0/16';
+CREATE USER 'cidr_u'@'127.0.0.1/32';
+GRANT ALL ON test.* TO 'cidr_u'@'127.0.0.0/8';
+GRANT ALL ON test.* TO 'cidr_u'@'127.0.0.0/16';
+GRANT ALL ON test.* TO 'cidr_u'@'127.0.0.1/32';
+FLUSH PRIVILEGES;
+# The most specific matching entry (/32) must be selected.
+SELECT CURRENT_USER();
+CURRENT_USER()
+cidr_u@127.0.0.1/32
+DROP USER 'cidr_u'@'127.0.0.1/32';
+FLUSH PRIVILEGES;
+# Now /16 is more specific than /8 and must be selected.
+SELECT CURRENT_USER();
+CURRENT_USER()
+cidr_u@127.0.0.0/16
+DROP USER 'cidr_u'@'127.0.0.0/16';
+FLUSH PRIVILEGES;
+# Only /8 is left.
+SELECT CURRENT_USER();
+CURRENT_USER()
+cidr_u@127.0.0.0/8
+DROP USER 'cidr_u'@'127.0.0.0/8';
+#
+# Database level privileges are ordered with the same comparator.
+# Selecting the /8 account would grant SELECT and deny INSERT.
+#
+CREATE DATABASE cidr_db;
+CREATE TABLE cidr_db.t1 (a INT);
+CREATE USER 'cidr_u'@'127.0.0.0/8';
+CREATE USER 'cidr_u'@'127.0.0.1/32';
+GRANT SELECT ON cidr_db.* TO 'cidr_u'@'127.0.0.0/8';
+GRANT INSERT ON cidr_db.* TO 'cidr_u'@'127.0.0.1/32';
+FLUSH PRIVILEGES;
+SELECT CURRENT_USER();
+CURRENT_USER()
+cidr_u@127.0.0.1/32
+INSERT INTO cidr_db.t1 VALUES (1);
+SELECT * FROM cidr_db.t1;
+ERROR 42000: SELECT command denied to user 'cidr_u'@'localhost' for table 't1'
+DROP USER 'cidr_u'@'127.0.0.0/8', 'cidr_u'@'127.0.0.1/32';
+#
+# Accounts and grants added without FLUSH PRIVILEGES are inserted into
+# the sorted caches one by one. Create them from the most specific one.
+#
+CREATE USER 'cidr_u'@'127.0.0.1/32';
+CREATE USER 'cidr_u'@'127.0.0.0/16';
+CREATE USER 'cidr_u'@'127.0.0.0/8';
+GRANT INSERT ON cidr_db.* TO 'cidr_u'@'127.0.0.1/32';
+GRANT SELECT ON cidr_db.* TO 'cidr_u'@'127.0.0.0/8';
+SELECT CURRENT_USER();
+CURRENT_USER()
+cidr_u@127.0.0.1/32
+INSERT INTO cidr_db.t1 VALUES (2);
+SELECT * FROM cidr_db.t1;
+ERROR 42000: SELECT command denied to user 'cidr_u'@'localhost' for table 't1'
+DROP USER 'cidr_u'@'127.0.0.1/32', 'cidr_u'@'127.0.0.0/16',
+'cidr_u'@'127.0.0.0/8';
+SELECT * FROM cidr_db.t1 ORDER BY a;
+a
+1
+2
+DROP DATABASE cidr_db;
+#
+# CIDR entries mixed with netmask, wildcard and exact IP entries.
+#
+CREATE USER 'cidr_u'@'127.0.0.0/255.0.0.0';
+CREATE USER 'cidr_u'@'127.0.0.0/8';
+CREATE USER 'cidr_u'@'127.0.0.0/24';
+CREATE USER 'cidr_u'@'%';
+# The longest CIDR prefix (/24) must be selected.
+SELECT CURRENT_USER();
+CURRENT_USER()
+cidr_u@127.0.0.0/24
+# An exact IP entry is more specific than any mask.
+CREATE USER 'cidr_u'@'127.0.0.1';
+SELECT CURRENT_USER();
+CURRENT_USER()
+cidr_u@127.0.0.1
+DROP USER 'cidr_u'@'127.0.0.0/255.0.0.0', 'cidr_u'@'127.0.0.0/8',
+'cidr_u'@'127.0.0.0/24', 'cidr_u'@'%', 'cidr_u'@'127.0.0.1';
+#
+# Proxy privileges are ordered with the same comparator.
+#
+SET @saved_check_proxy_users = @@global.check_proxy_users;
+SET @saved_native_proxy_users = @@global.mysql_native_password_proxy_users;
+SET GLOBAL check_proxy_users = ON;
+SET GLOBAL mysql_native_password_proxy_users = ON;
+CREATE USER 'cidr_p'@'127.0.0.0/8' IDENTIFIED WITH mysql_native_password;
+CREATE USER 'cidr_p'@'127.0.0.1/32' IDENTIFIED WITH mysql_native_password;
+CREATE USER 'cidr_t8'@'%', 'cidr_t32'@'%';
+GRANT PROXY ON 'cidr_t8'@'%' TO 'cidr_p'@'127.0.0.0/8';
+GRANT PROXY ON 'cidr_t32'@'%' TO 'cidr_p'@'127.0.0.1/32';
+FLUSH PRIVILEGES;
+SELECT CURRENT_USER(), @@proxy_user;
+CURRENT_USER()	@@proxy_user
+cidr_t32@%	'cidr_p'@'127.0.0.1/32'
+DROP USER 'cidr_p'@'127.0.0.0/8', 'cidr_p'@'127.0.0.1/32',
+'cidr_t8'@'%', 'cidr_t32'@'%';
+SET GLOBAL check_proxy_users = @saved_check_proxy_users;
+SET GLOBAL mysql_native_password_proxy_users = @saved_native_proxy_users;
+#
+# A /0 prefix gives an all-zero mask. Such an entry matches no client
+# address, as upstream. Before the fix it matched every IPv4 client.
+#
+CREATE USER 'cidr_u'@'0.0.0.0/0';
+connect(127.0.0.1,cidr_u,,test,MASTER_PORT,MASTER_SOCKET);
+ERROR 28000: Access denied for user 'cidr_u'@'localhost' (using password: NO)
+DROP USER 'cidr_u'@'0.0.0.0/0';

@@ -1,0 +1,88 @@
+--echo #
+--echo # BUG#39632565: Low-privilege user crashes server (SIGSEGV) via typed NULL
+--echo #               to innodb_redo_log_consumer_advance
+--echo #
+
+--source include/count_sessions.inc
+
+DO innodb_redo_log_consumer_register();
+
+--echo # Typed NULL passes the UDF init checks (INT_RESULT) but has no value.
+--error ER_INVALID_USE_OF_NULL
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS UNSIGNED));
+
+--echo # NULL taken from a table column.
+CREATE TABLE t1 (a BIGINT UNSIGNED);
+INSERT INTO t1 VALUES (NULL);
+--error ER_INVALID_USE_OF_NULL
+SELECT innodb_redo_log_consumer_advance(a) FROM t1;
+DROP TABLE t1;
+
+--echo # Plain NULL literal is rejected by the UDF init.
+--error ER_CANT_INITIALIZE_UDF
+SELECT innodb_redo_log_consumer_advance(NULL);
+
+DO innodb_redo_log_consumer_unregister();
+
+--echo # Low-privilege user with only BACKUP_ADMIN (the reported scenario).
+CREATE USER lowpriv@localhost;
+GRANT BACKUP_ADMIN ON *.* TO lowpriv@localhost;
+CREATE USER nopriv@localhost;
+
+--connect (con_low, localhost, lowpriv,,)
+DO innodb_redo_log_consumer_register();
+--error ER_INVALID_USE_OF_NULL
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS UNSIGNED));
+--error ER_INVALID_USE_OF_NULL
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS SIGNED));
+
+--echo # User variable holding a typed NULL.
+SET @lsn = CAST(NULL AS UNSIGNED);
+--error ER_INVALID_USE_OF_NULL
+SELECT innodb_redo_log_consumer_advance(@lsn);
+
+--echo # Prepared statement with a NULL parameter is rejected by the UDF init.
+PREPARE s FROM 'SELECT innodb_redo_log_consumer_advance(?)';
+SET @p = NULL;
+--error ER_CANT_INITIALIZE_UDF
+EXECUTE s USING @p;
+DEALLOCATE PREPARE s;
+
+--echo # Stored procedure parameter that is NULL.
+--connection default
+CREATE PROCEDURE p1(lsn BIGINT UNSIGNED)
+  SELECT innodb_redo_log_consumer_advance(lsn);
+GRANT EXECUTE ON PROCEDURE test.p1 TO lowpriv@localhost;
+--connection con_low
+--error ER_INVALID_USE_OF_NULL
+CALL test.p1(NULL);
+
+--echo # NULL after a non-NULL row: the check must be done for every row.
+--connection default
+CREATE TABLE t1 (id INT PRIMARY KEY, a BIGINT UNSIGNED);
+INSERT INTO t1 VALUES (1, 0), (2, NULL);
+GRANT SELECT ON test.t1 TO lowpriv@localhost;
+--connection con_low
+--error ER_INVALID_USE_OF_NULL
+SELECT id, innodb_redo_log_consumer_advance(a) FROM test.t1 ORDER BY id;
+
+--echo # Typed NULL without a registered consumer.
+DO innodb_redo_log_consumer_unregister();
+--error ER_INVALID_USE_OF_NULL
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS UNSIGNED));
+--disconnect con_low
+
+--echo # User without BACKUP_ADMIN is rejected before the argument is used.
+--connect (con_no, localhost, nopriv,,)
+--error ER_SPECIFIC_ACCESS_DENIED_ERROR
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS UNSIGNED));
+--disconnect con_no
+
+--connection default
+--echo # The server must still be alive.
+SELECT 1;
+
+DROP PROCEDURE p1;
+DROP TABLE t1;
+DROP USER lowpriv@localhost, nopriv@localhost;
+--source include/wait_until_count_sessions.inc

@@ -1,0 +1,63 @@
+#
+# BUG#39632565: Low-privilege user crashes server (SIGSEGV) via typed NULL
+#               to innodb_redo_log_consumer_advance
+#
+DO innodb_redo_log_consumer_register();
+# Typed NULL passes the UDF init checks (INT_RESULT) but has no value.
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS UNSIGNED));
+ERROR 22004: Invalid use of NULL value
+# NULL taken from a table column.
+CREATE TABLE t1 (a BIGINT UNSIGNED);
+INSERT INTO t1 VALUES (NULL);
+SELECT innodb_redo_log_consumer_advance(a) FROM t1;
+ERROR 22004: Invalid use of NULL value
+DROP TABLE t1;
+# Plain NULL literal is rejected by the UDF init.
+SELECT innodb_redo_log_consumer_advance(NULL);
+ERROR HY000: Can't initialize function 'innodb_redo_log_consumer_advance'; Invalid argument type.
+DO innodb_redo_log_consumer_unregister();
+# Low-privilege user with only BACKUP_ADMIN (the reported scenario).
+CREATE USER lowpriv@localhost;
+GRANT BACKUP_ADMIN ON *.* TO lowpriv@localhost;
+CREATE USER nopriv@localhost;
+DO innodb_redo_log_consumer_register();
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS UNSIGNED));
+ERROR 22004: Invalid use of NULL value
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS SIGNED));
+ERROR 22004: Invalid use of NULL value
+# User variable holding a typed NULL.
+SET @lsn = CAST(NULL AS UNSIGNED);
+SELECT innodb_redo_log_consumer_advance(@lsn);
+ERROR 22004: Invalid use of NULL value
+# Prepared statement with a NULL parameter is rejected by the UDF init.
+PREPARE s FROM 'SELECT innodb_redo_log_consumer_advance(?)';
+SET @p = NULL;
+EXECUTE s USING @p;
+ERROR HY000: Can't initialize function 'innodb_redo_log_consumer_advance'; Invalid argument type.
+DEALLOCATE PREPARE s;
+# Stored procedure parameter that is NULL.
+CREATE PROCEDURE p1(lsn BIGINT UNSIGNED)
+SELECT innodb_redo_log_consumer_advance(lsn);
+GRANT EXECUTE ON PROCEDURE test.p1 TO lowpriv@localhost;
+CALL test.p1(NULL);
+ERROR 22004: Invalid use of NULL value
+# NULL after a non-NULL row: the check must be done for every row.
+CREATE TABLE t1 (id INT PRIMARY KEY, a BIGINT UNSIGNED);
+INSERT INTO t1 VALUES (1, 0), (2, NULL);
+GRANT SELECT ON test.t1 TO lowpriv@localhost;
+SELECT id, innodb_redo_log_consumer_advance(a) FROM test.t1 ORDER BY id;
+ERROR 22004: Invalid use of NULL value
+# Typed NULL without a registered consumer.
+DO innodb_redo_log_consumer_unregister();
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS UNSIGNED));
+ERROR 22004: Invalid use of NULL value
+# User without BACKUP_ADMIN is rejected before the argument is used.
+SELECT innodb_redo_log_consumer_advance(CAST(NULL AS UNSIGNED));
+ERROR 42000: Access denied; you need (at least one of) the BACKUP_ADMIN privilege(s) for this operation
+# The server must still be alive.
+SELECT 1;
+1
+1
+DROP PROCEDURE p1;
+DROP TABLE t1;
+DROP USER lowpriv@localhost, nopriv@localhost;

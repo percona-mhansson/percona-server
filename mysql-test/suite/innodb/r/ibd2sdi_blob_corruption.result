@@ -1,0 +1,40 @@
+#
+# Bug#38810796 buffer overrun in ibd2sdi
+#
+# ibd2sdi must not trust the BLOB chain of an SDI record: the part
+# length and the next page number stored in the header of each SDI BLOB
+# page, and the first page number stored in the record.
+#
+# Generate tables whose SDI spans several off-page BLOB pages
+# (incompressible column comments): t1 with uncompressed and t2 with
+# compressed BLOB pages.
+# Sanity check: ibd2sdi succeeds on the untouched tablespaces
+# Part length larger than the page payload and the remaining length
+Pattern "Invalid BLOB part length 2147483647 on page" found
+# Part length one byte larger than the page payload, but smaller than
+# the remaining length
+Pattern "Invalid BLOB part length 16331 on page [0-9]+\. Remaining length is [0-9]+, available payload is 16330" found
+# Part length larger than the page buffer, but smaller than the
+# remaining length
+Pattern "Invalid BLOB part length 70000 on page [0-9]+\. Remaining length is [0-9]+, available payload is 16330" found
+# Part length larger than the remaining BLOB length
+Pattern "Invalid BLOB part length 16330 on page" found
+# Zero part length on the first BLOB page
+Pattern "Invalid BLOB part length 0 on page" found
+# Zero part length on the last BLOB page
+Pattern "Invalid BLOB part length 0 on page" found
+# Next BLOB page number below the first page allowed for BLOB data
+Pattern "Invalid next BLOB page number 2" found
+# Next BLOB page number beyond the end of the tablespace
+Pattern "Reading blob page 2147483632 failed" found
+# BLOB chain ends before the whole BLOB is read
+Pattern "Invalid total BLOB length [0-9]+\. Expected length is [0-9]+" found
+# BLOB chain continues after the whole BLOB is read
+Pattern "Unexpected extra BLOB page" found
+# First BLOB page number below the first page allowed for BLOB data
+Pattern "Invalid first BLOB page number 2" found
+# Compressed BLOB chain leads to a page which is not a compressed BLOB
+# page, so fewer bytes are inflated than expected
+Pattern "Invalid total compressed BLOB length [0-9]+\. Expected length is [0-9]+" found
+# restart
+DROP TABLE t1, t2;

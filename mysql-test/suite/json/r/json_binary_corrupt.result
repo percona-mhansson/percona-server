@@ -1,0 +1,36 @@
+#
+# Bug#39872033: Improve validation of binary JSON headers
+#
+# Corrupt binary JSON values are injected with BINLOG statements
+# holding row events, since row events store JSON values without
+# validating them.
+#
+CREATE TABLE t (id INT PRIMARY KEY, j JSON) ENGINE=InnoDB;
+SELECT COUNT(*) FROM t;
+COUNT(*)
+6
+# Header size must not wrap around.
+SELECT JSON_LENGTH(j) FROM t WHERE id = 1;
+ERROR HY000: The JSON binary value contains invalid data.
+# String length must fit in the value.
+SELECT JSON_LENGTH(j) FROM t WHERE id = 2;
+ERROR HY000: The JSON binary value contains invalid data.
+# Key offset + length must not wrap around.
+SELECT JSON_EXTRACT(j, '$.a') FROM t WHERE id = 3;
+JSON_EXTRACT(j, '$.a')
+NULL
+# Lookup must not match a key stored inside the header.
+SELECT JSON_EXTRACT(j, '$."\\u0001"') FROM t WHERE id = 4;
+JSON_EXTRACT(j, '$."\\u0001"')
+NULL
+# Partial update must not overwrite the value entries.
+UPDATE t SET j = JSON_REPLACE(j, '$[0]', 100000) WHERE id = 5;
+SELECT j FROM t WHERE id = 5;
+j
+[100000, null]
+# Partial update must not write past the end of the array.
+UPDATE t SET j = JSON_REPLACE(j, '$[0]', 'abcd') WHERE id = 6;
+SELECT j FROM t WHERE id = 6;
+j
+["abcd", 1]
+DROP TABLE t;

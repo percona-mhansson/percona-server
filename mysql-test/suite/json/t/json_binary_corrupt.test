@@ -1,0 +1,72 @@
+--source include/have_binlog_format_row.inc
+
+--echo #
+--echo # Bug#39872033: Improve validation of binary JSON headers
+--echo #
+--echo # Corrupt binary JSON values are injected with BINLOG statements
+--echo # holding row events, since row events store JSON values without
+--echo # validating them.
+--echo #
+
+CREATE TABLE t (id INT PRIMARY KEY, j JSON) ENGINE=InnoDB;
+
+# A format description event (no event checksums), followed by a table map
+# event and a write rows event for t with these corrupt values of j:
+#
+# 1: Large array with 0x33333334 elements. The header size wraps around to
+#    12 bytes in 32-bit arithmetic.
+#      pack('C V V V', 0x03, 0x33333334, 12, 0)
+# 2: String with length 0xFFFFFFFF.
+#      pack('C C5 a', 0x0c, 0xff, 0xff, 0xff, 0xff, 0x0f, 'a')
+# 3: Large object whose single key is at offset 0xFFFFFFFF with length 1.
+#    Offset + length wraps around to 0.
+#      pack('C V V V v C V a', 0x01, 1, 20, 0xffffffff, 1, 0x04, 0x01, 'a')
+# 4: Small object whose single key points into the header, at the low byte
+#    of the element count (0x01).
+#      pack('C v v v v C C C a', 0x00, 1, 12, 0, 1, 0x04, 0x01, 0, 'a')
+# 5: Small array where element 0 is an int32 stored at offset 7, which
+#    overlaps the value entry of element 1 (a null literal).
+#      pack('C v v C v C C C V', 0x02, 2, 14, 0x07, 7, 0x04, 0x00, 0, 0)
+# 6: Small array where element 0 (int32 2) is stored at offset 14, after
+#    element 1 (int32 1) at offset 10.
+#      pack('C v v C v C v V V', 0x02, 2, 18, 0x07, 14, 0x07, 10, 1, 2)
+--disable_query_log
+BINLOG '
+q2bYag8BAAAAegAAAH4AAAAAAAQAOC4wLjQ2LWVvbC0yAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAEwANAAgAAAAABAAEAAAAYgAEGggAAAAICAgCAAAACgoKKioAEjQA
+CigAAK8hkCU=
+';
+BINLOG '
+q2bYahMBAAAALQAAAFgBAAAAAI8AAAAAAAEABHRlc3QAAXQAAgP1AQQCAQEA
+q2bYah4BAAAArQAAAAUCAAAAAI8AAAAAAAEAAgAC/wABAAAADQAAAAM0MzMzDAAAAAAAAAAAAgAA
+AAcAAAAM/////w9hAAMAAAAVAAAAAQEAAAAUAAAA/////wEABAEAAABhAAQAAAANAAAAAAEADAAA
+AAEABAEAYQAFAAAADwAAAAICAA4ABwcABAAAAAAAAAAGAAAAEwAAAAICABIABw4ABwoAAQAAAAIA
+AAA=
+';
+--enable_query_log
+
+SELECT COUNT(*) FROM t;
+
+--echo # Header size must not wrap around.
+--error ER_INVALID_JSON_BINARY_DATA
+SELECT JSON_LENGTH(j) FROM t WHERE id = 1;
+
+--echo # String length must fit in the value.
+--error ER_INVALID_JSON_BINARY_DATA
+SELECT JSON_LENGTH(j) FROM t WHERE id = 2;
+
+--echo # Key offset + length must not wrap around.
+SELECT JSON_EXTRACT(j, '$.a') FROM t WHERE id = 3;
+
+--echo # Lookup must not match a key stored inside the header.
+SELECT JSON_EXTRACT(j, '$."\\u0001"') FROM t WHERE id = 4;
+
+--echo # Partial update must not overwrite the value entries.
+UPDATE t SET j = JSON_REPLACE(j, '$[0]', 100000) WHERE id = 5;
+SELECT j FROM t WHERE id = 5;
+
+--echo # Partial update must not write past the end of the array.
+UPDATE t SET j = JSON_REPLACE(j, '$[0]', 'abcd') WHERE id = 6;
+SELECT j FROM t WHERE id = 6;
+
+DROP TABLE t;

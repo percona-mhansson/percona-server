@@ -1,0 +1,62 @@
+--echo #
+--echo # Bug#38547442: Assertion failure: fts0fts.cc:2447:result != FTS_INVALID
+--echo #
+--echo # UPDATE IGNORE on a parent table cascades into a child table with a
+--echo # FULLTEXT index. The child row is updated by the cascade (which records
+--echo # FTS operations for it), but then the update of the child row fails with
+--echo # an error that IGNORE turns into a warning (a second foreign key of the
+--echo # child has no matching parent row). InnoDB rolls back to its internal
+--echo # savepoint, but used to leave the stale FTS state of the last statement.
+--echo # A later statement of the same transaction touching the same child rows
+--echo # then caused an invalid FTS state transition (DELETE -> DELETE).
+--echo #
+
+CREATE TABLE p (
+  a INT NOT NULL,
+  b VARCHAR(20) NOT NULL,
+  PRIMARY KEY (a, b)
+) ENGINE=InnoDB;
+
+CREATE TABLE q (
+  b VARCHAR(20) NOT NULL PRIMARY KEY
+) ENGINE=InnoDB;
+
+CREATE TABLE c (
+  id INT NOT NULL PRIMARY KEY,
+  a INT NOT NULL,
+  b VARCHAR(20) NOT NULL,
+  FULLTEXT KEY ft (b),
+  FOREIGN KEY (a, b) REFERENCES p (a, b) ON UPDATE CASCADE,
+  FOREIGN KEY (b) REFERENCES q (b)
+) ENGINE=InnoDB;
+
+INSERT INTO q VALUES ('alpha'), ('beta'), ('gamma');
+INSERT INTO p VALUES (1, 'alpha'), (2, 'beta'), (3, 'gamma');
+INSERT INTO c VALUES (1, 1, 'alpha'), (2, 2, 'beta'), (3, 3, 'gamma');
+
+--echo # 'delta' is not in q, so every cascaded update fails and is ignored.
+BEGIN;
+UPDATE IGNORE p SET b = 'delta';
+--echo # The same rows are touched again in the same transaction.
+UPDATE IGNORE p SET b = 'delta';
+COMMIT;
+
+SELECT * FROM p ORDER BY a;
+SELECT * FROM c ORDER BY id;
+
+--echo # The skipped rows must still be found through the FTS index.
+SELECT id FROM c WHERE MATCH(b) AGAINST ('alpha' IN BOOLEAN MODE);
+SELECT id FROM c WHERE MATCH(b) AGAINST ('beta' IN BOOLEAN MODE);
+SELECT id FROM c WHERE MATCH(b) AGAINST ('gamma' IN BOOLEAN MODE);
+SELECT id FROM c WHERE MATCH(b) AGAINST ('delta' IN BOOLEAN MODE);
+
+--echo # A successful cascade must still maintain the FTS index.
+UPDATE p SET b = 'gamma' WHERE a = 1;
+SELECT * FROM c ORDER BY id;
+SELECT id FROM c WHERE MATCH(b) AGAINST ('alpha' IN BOOLEAN MODE);
+--sorted_result
+SELECT id FROM c WHERE MATCH(b) AGAINST ('gamma' IN BOOLEAN MODE);
+
+CHECK TABLE c;
+
+DROP TABLE c, p, q;

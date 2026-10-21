@@ -1,0 +1,36 @@
+#
+# Bug#39616228: Reduce stack usage in JSON seek
+#
+# Seeking with a long path, whose legs don't descend into the
+# document, must not use stack space proportional to the number of
+# legs.
+#
+CREATE TABLE t (j JSON);
+INSERT INTO t VALUES ('1'), ('{"a": [1, 2]}');
+SET @cell = CONCAT('$', REPEAT('[0]', 1000000));
+SET @last = CONCAT('$', REPEAT('[last]', 1000000));
+SET @range = CONCAT('$', REPEAT('[0 to 0]', 1000000));
+SET @ellipsis_0 = CONCAT('$', REPEAT('** ', 1000000), '[0]');
+SET @ellipsis_1 = CONCAT('$', REPEAT('** ', 1000000), '[1]');
+# Auto-wrapping array legs on a scalar DOM.
+SELECT JSON_EXTRACT('1', @cell), JSON_EXTRACT('1', @last),
+JSON_EXTRACT('1', @range);
+JSON_EXTRACT('1', @cell)	JSON_EXTRACT('1', @last)	JSON_EXTRACT('1', @range)
+1	1	[1]
+# Auto-wrapping array legs on a scalar binary value.
+SELECT JSON_EXTRACT(j, @cell), JSON_EXTRACT(j, @last),
+JSON_EXTRACT(j, @range)
+FROM t WHERE JSON_TYPE(j) = 'INTEGER';
+JSON_EXTRACT(j, @cell)	JSON_EXTRACT(j, @last)	JSON_EXTRACT(j, @range)
+1	1	[1]
+# Consecutive ellipses.
+SELECT JSON_EXTRACT('1', @ellipsis_0),
+JSON_EXTRACT('{"a": [1, 2]}', @ellipsis_1);
+JSON_EXTRACT('1', @ellipsis_0)	JSON_EXTRACT('{"a": [1, 2]}', @ellipsis_1)
+[1]	[2]
+SELECT JSON_EXTRACT(j, @ellipsis_0), JSON_EXTRACT(j, @ellipsis_1)
+FROM t ORDER BY JSON_TYPE(j);
+JSON_EXTRACT(j, @ellipsis_0)	JSON_EXTRACT(j, @ellipsis_1)
+[1]	NULL
+[{"a": [1, 2]}, 1, 2]	[2]
+DROP TABLE t;

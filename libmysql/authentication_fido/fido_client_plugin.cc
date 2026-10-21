@@ -154,6 +154,7 @@ static int fido_auth_client(MYSQL_PLUGIN_VIO *vio, MYSQL *) {
   if (is_fido_testing) {
     length = 33;
     buff = new (std::nothrow) unsigned char[length];
+    if (!buff) return true;
     memcpy(buff, "\nsakila    \nsakila    \nsakila    ", length);
     vio->write_packet(vio, buff, length);
     delete[] buff;
@@ -168,7 +169,10 @@ static int fido_auth_client(MYSQL_PLUGIN_VIO *vio, MYSQL *) {
       return true;
     }
     /* copy signed challenge into buff */
-    fa->get_signed_challenge(&buff, length);
+    if (fa->get_signed_challenge(&buff, length)) {
+      delete fa;
+      return true;
+    }
     /* send signed challenge to fido server plugin */
     vio->write_packet(vio, buff, length);
     delete fa;

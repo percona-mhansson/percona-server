@@ -27,6 +27,7 @@
    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA */
 
 #include <assert.h>
+#include <memory>
 #include <string>
 
 #include "fido_common.h"
@@ -62,7 +63,11 @@ fido_make_cred::~fido_make_cred() { fido_cred_free(&m_cred); }
   @retval true    error occurred.
 */
 bool fido_make_cred::make_credentials(const char *challenge) {
-  parse_challenge(challenge);
+  if (parse_challenge(challenge)) {
+    get_plugin_messages("Registration failed. Challenge received is corrupt.",
+                        message_type::ERROR);
+    return true;
+  }
   return generate_signature();
 }
 
@@ -77,14 +82,14 @@ bool fido_make_cred::make_credentials(const char *challenge) {
 */
 bool fido_make_cred::parse_challenge(const char *challenge) {
   /* decode received challenge from base64 */
-  char *tmp_value;
   const char *end_ptr;
   int64 length = base64_needed_decoded_length((uint64)strlen(challenge));
-  tmp_value = new char[length];
-  length = base64_decode(challenge, (uint64)strlen(challenge), tmp_value,
+  /* released on every return path */
+  std::unique_ptr<char[]> tmp_value(new char[length]);
+  length = base64_decode(challenge, (uint64)strlen(challenge), tmp_value.get(),
                          &end_ptr, 0);
 
-  unsigned char *to = (unsigned char *)tmp_value;
+  unsigned char *to = (unsigned char *)tmp_value.get();
   /* length of challenge should be 32 bytes */
   unsigned long len = net_field_length_ll(&to);
   if (len != CHALLENGE_LENGTH) return true;
@@ -98,6 +103,7 @@ bool fido_make_cred::parse_challenge(const char *challenge) {
   if (len > 255) return true;
   /* extract relying party ID  */
   char *rp = new (std::nothrow) char[len + 1];
+  if (!rp) return true;
   memcpy(rp, to, len);
   rp[len] = 0;
   set_rp_id(rp);
@@ -110,11 +116,11 @@ bool fido_make_cred::parse_challenge(const char *challenge) {
   if (len > 280) return true;
   /* extract user name */
   char *user = new (std::nothrow) char[len + 1];
+  if (!user) return true;
   memcpy(user, to, len);
   user[len] = 0;
   set_user(user);
   delete[] user;
-  delete[] tmp_value;
   return false;
 }
 

@@ -1,0 +1,22 @@
+# Init: start from a fresh binary log.
+RESET MASTER;
+CREATE TABLE t1 (c VARCHAR(64));
+SET @uv= 'x';
+#
+# R2: a user-variable name within the limit decodes normally.
+#
+INSERT INTO t1 VALUES (@uv);
+include/save_binlog_position.inc
+FLUSH BINARY LOGS;
+include/assert_grep.inc [a user-variable name within the limit is not rejected]
+#
+# R1: a name longer than NAME_LEN must be refused instead of copied into
+#     the fixed-size stack buffer in User_var_log_event::print().
+#
+# Adding debug point 'user_var_write_overlong_name' to @@GLOBAL.debug
+INSERT INTO t1 VALUES (@uv);
+# Removing debug point 'user_var_write_overlong_name' from @@GLOBAL.debug
+include/save_binlog_position.inc
+FLUSH BINARY LOGS;
+include/assert_grep.inc [the over-long user-variable name is rejected while decoding]
+DROP TABLE t1;

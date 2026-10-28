@@ -1,0 +1,35 @@
+#
+# The slow query log must not overflow its buffer when it writes
+# 20-character last_insert_id and insert_id values in the SET line
+# before a statement.
+#
+CREATE TABLE t1 (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+v BIGINT UNSIGNED) AUTO_INCREMENT = 9223372036854775808;
+SET @save_event_scheduler = @@global.event_scheduler;
+SET @save_global_long_query_time = @@global.long_query_time;
+SET GLOBAL event_scheduler = ON;
+SET @save_binlog_format = @@global.binlog_format;
+SET GLOBAL binlog_format = 'STATEMENT';
+SET GLOBAL long_query_time = 0;
+SET @save_slow_query_log_file = @@global.slow_query_log_file;
+SET @save_slow_query_log = @@global.slow_query_log;
+SET @save_log_output = @@global.log_output;
+SET @save_long_query_time = @@session.long_query_time;
+SET GLOBAL slow_query_log_file = 'MYSQLTEST_VARDIR/tmp/slow_log_large_insert_ids.log';
+SET GLOBAL log_output = 'FILE';
+SET GLOBAL slow_query_log = ON;
+SET SESSION long_query_time = 0;
+CREATE EVENT e1 ON SCHEDULE AT NOW() ON COMPLETION NOT PRESERVE DO BEGIN SELECT 1; INSERT INTO t1 (v) VALUES (0); INSERT INTO t1 (v) VALUES (LAST_INSERT_ID()); END;
+SET SESSION long_query_time = @save_long_query_time;
+SET GLOBAL slow_query_log = @save_slow_query_log;
+SET GLOBAL log_output = @save_log_output;
+SET GLOBAL slow_query_log_file = @save_slow_query_log_file;
+include/assert_grep.inc [The SET line is logged in full with 20-character values]
+SET GLOBAL long_query_time = @save_global_long_query_time;
+SET GLOBAL binlog_format = @save_binlog_format;
+SET GLOBAL event_scheduler = @save_event_scheduler;
+SELECT * FROM t1;
+id	v
+9223372036854775808	0
+9223372036854775809	9223372036854775808
+DROP TABLE t1;

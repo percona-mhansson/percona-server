@@ -1,0 +1,14 @@
+--echo #
+--echo # The slow query log must not overflow its buffer when it writes
+--echo # 20-character last_insert_id and insert_id values in the SET line
+--echo # before a statement. The slow_log_large_insert_ids debug point
+--echo # replaces them with LLONG_MIN for every statement logged.
+--echo #
+
+--source include/have_debug.inc
+
+# The debug point is active when this statement is logged.
+--let $statement = SET SESSION debug = '+d,slow_log_large_insert_ids'
+--source t/slow_log_large_insert_ids.inc
+
+SET SESSION debug = '-d,slow_log_large_insert_ids';

@@ -1,0 +1,63 @@
+--echo #
+--echo # Bug#39197517: Signal 6 during Multi-join SELECT in
+--echo #               TableScanIterator::Init()
+--echo #
+--echo # An internal InnoDB temporary table whose record is larger than
+--echo # MAX_RECORD_BUFFER_SIZE (128KB) must not get a record buffer.
+--echo # Before the fix, set_record_buffer() called std::clamp() with
+--echo # lo > hi, which aborts in builds with _GLIBCXX_ASSERTIONS.
+--echo #
+
+# Three tables with 120 VARCHAR(500) latin1 columns each (~60KB per row).
+# The columns are short enough to stay VARCHAR in the temporary table, so
+# InnoDB wants a record buffer; together they make a ~180KB record.
+--disable_query_log
+let $tables = 3;
+let $ncols = 120;
+let $t = 1;
+let $select_list = ;
+while ($t <= $tables)
+{
+  let $cols = id INT PRIMARY KEY;
+  let $i = 0;
+  while ($i < $ncols)
+  {
+    let $cols = $cols, c$i VARCHAR(500);
+    let $select_list = $select_list, ANY_VALUE(w$t.c$i) AS `w$t-c$i`;
+    inc $i;
+  }
+  eval CREATE TABLE w$t ($cols) CHARSET latin1;
+  inc $t;
+}
+--enable_query_log
+
+INSERT INTO w1 (id, c0, c119) VALUES (1,'a','z'),(2,'b','y'),(3,'c','x'),(4,'d','w');
+INSERT INTO w1 (id) SELECT id + 4 FROM w1;
+INSERT INTO w1 (id) SELECT id + 8 FROM w1;
+INSERT INTO w1 (id) SELECT id + 16 FROM w1;
+INSERT INTO w2 (id, c0) SELECT id, c0 FROM w1;
+INSERT INTO w3 (id, c119) SELECT id, c119 FROM w1;
+--disable_result_log
+ANALYZE TABLE w1, w2, w3;
+--enable_result_log
+
+SET @saved_big_tables = @@big_tables;
+SET big_tables = 1;
+
+# InnoDB warns about the temporary table's row size; that is expected.
+--disable_warnings
+--disable_query_log
+eval SELECT COUNT(*), SUM(LENGTH(`w1-c0`)), SUM(LENGTH(`w3-c119`))
+     FROM (SELECT w1.id + 0 AS k $select_list
+           FROM w1 JOIN w2 ON w1.id = w2.id JOIN w3 ON w1.id = w3.id
+           GROUP BY k) AS d;
+eval SELECT k, `w1-c0`, `w2-c0`, `w3-c119`
+     FROM (SELECT w1.id + 0 AS k $select_list
+           FROM w1 JOIN w2 ON w1.id = w2.id JOIN w3 ON w1.id = w3.id
+           GROUP BY k) AS d
+     WHERE `w1-c0` IS NOT NULL ORDER BY k;
+--enable_query_log
+--enable_warnings
+
+SET big_tables = @saved_big_tables;
+DROP TABLE w1, w2, w3;

@@ -25,6 +25,13 @@
 # are rejected when non-constant or NULL; a NULL hostname is rejected; a
 # NULL channel selects the default channel ''.
 #
+# asynchronous_connection_failover_delete_managed() has the same defect in
+# its init: it parses the managed-name argument (args[1]) as a UUID, so a
+# non-constant CHAR(36) managed name dereferenced a NULL pointer before the
+# privilege check. Sections 1c and 5 cover it: a non-constant or NULL
+# managed name is rejected, also for an unprivileged account, and a
+# constant managed name still deletes the configured managed sender.
+#
 # ==== References ====
 #
 # Bug#39603374: Rpl_async_conn_failover_add_managed::add_managed_init
@@ -86,9 +93,28 @@ SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplication',
 --error ER_SPECIFIC_ACCESS_DENIED_ERROR
 SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplication',
          'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
+--echo # asynchronous_connection_failover_delete_managed(): non-constant
+--echo # managed name, rejected in init before the privilege check.
+--error ER_CANT_INITIALIZE_UDF
+SELECT asynchronous_connection_failover_delete_managed('ch1', mn) FROM t;
+--error ER_SPECIFIC_ACCESS_DENIED_ERROR
+SELECT asynchronous_connection_failover_delete_managed('ch1',
+         'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
 --disconnect con_unpriv
 --source include/rpl_connection_master.inc
 DROP USER acf_unpriv@localhost;
+
+--echo #
+--echo # 1c. asynchronous_connection_failover_delete_managed(): the managed name
+--echo #     is parsed as a UUID during init, so a non-constant or NULL value
+--echo #     used to crash the server and must be rejected.
+--echo #
+--echo # Non-constant managed name of length 36.
+--error ER_CANT_INITIALIZE_UDF
+SELECT asynchronous_connection_failover_delete_managed('ch1', mn) FROM t;
+--echo # NULL literal managed name.
+--error ER_CANT_INITIALIZE_UDF
+SELECT asynchronous_connection_failover_delete_managed('ch1', NULL);
 
 --echo #
 --echo # 2. Integer arguments: a non-constant or NULL value is rejected.
@@ -163,6 +189,16 @@ SELECT CHANNEL_NAME, MANAGED_NAME, MANAGED_TYPE
   ORDER BY CHANNEL_NAME;
 SELECT CHANNEL_NAME, HOST, PORT, NETWORK_NAMESPACE, WEIGHT, MANAGED_NAME
   FROM performance_schema.replication_asynchronous_connection_failover
+  ORDER BY CHANNEL_NAME;
+
+--echo #
+--echo # 5. delete_managed() with a constant managed name still works: it
+--echo #    removes the managed sender of channel chC configured above.
+--echo #
+SELECT asynchronous_connection_failover_delete_managed('chC',
+         'cccccccc-cccc-cccc-cccc-cccccccccccc');
+SELECT CHANNEL_NAME, MANAGED_NAME, MANAGED_TYPE
+  FROM performance_schema.replication_asynchronous_connection_failover_managed
   ORDER BY CHANNEL_NAME;
 
 # Cleanup

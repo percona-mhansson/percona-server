@@ -49,8 +49,26 @@ ERROR HY000: Can't initialize function 'asynchronous_connection_failover_add_man
 SELECT asynchronous_connection_failover_add_managed('ch1', 'GroupReplication',
 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '127.0.0.1', 3310, '', 80, 60);
 ERROR 42000: Access denied; you need (at least one of) the SUPER or REPLICATION_SLAVE_ADMIN privilege(s) for this operation
+# asynchronous_connection_failover_delete_managed(): non-constant
+# managed name, rejected in init before the privilege check.
+SELECT asynchronous_connection_failover_delete_managed('ch1', mn) FROM t;
+ERROR HY000: Can't initialize function 'asynchronous_connection_failover_delete_managed'; Wrong arguments: You need to specify managed_name.
+SELECT asynchronous_connection_failover_delete_managed('ch1',
+'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
+ERROR 42000: Access denied; you need (at least one of) the SUPER or REPLICATION_SLAVE_ADMIN privilege(s) for this operation
 [connection master]
 DROP USER acf_unpriv@localhost;
+#
+# 1c. asynchronous_connection_failover_delete_managed(): the managed name
+#     is parsed as a UUID during init, so a non-constant or NULL value
+#     used to crash the server and must be rejected.
+#
+# Non-constant managed name of length 36.
+SELECT asynchronous_connection_failover_delete_managed('ch1', mn) FROM t;
+ERROR HY000: Can't initialize function 'asynchronous_connection_failover_delete_managed'; Wrong arguments: You need to specify managed_name.
+# NULL literal managed name.
+SELECT asynchronous_connection_failover_delete_managed('ch1', NULL);
+ERROR HY000: Can't initialize function 'asynchronous_connection_failover_delete_managed'; Wrong arguments: You need to specify managed_name.
 #
 # 2. Integer arguments: a non-constant or NULL value is rejected.
 #
@@ -151,6 +169,23 @@ chB	hostcol	3310		60	bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb
 chC	127.0.0.1	3310		60	cccccccc-cccc-cccc-cccc-cccccccccccc
 chcol	127.0.0.1	3310		60	aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 chE	127.0.0.1	3310		60	eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee
+#
+# 5. delete_managed() with a constant managed name still works: it
+#    removes the managed sender of channel chC configured above.
+#
+SELECT asynchronous_connection_failover_delete_managed('chC',
+'cccccccc-cccc-cccc-cccc-cccccccccccc');
+asynchronous_connection_failover_delete_managed('chC',
+'cccccccc-cccc-cccc-cccc-cccccccccccc')
+The UDF asynchronous_connection_failover_delete_managed() executed successfully.
+SELECT CHANNEL_NAME, MANAGED_NAME, MANAGED_TYPE
+FROM performance_schema.replication_asynchronous_connection_failover_managed
+ORDER BY CHANNEL_NAME;
+CHANNEL_NAME	MANAGED_NAME	MANAGED_TYPE
+	dddddddd-dddd-dddd-dddd-dddddddddddd	GroupReplication
+chB	bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb	GroupReplication
+chcol	aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa	GroupReplication
+chE	eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee	GroupReplication
 SELECT asynchronous_connection_failover_reset();
 asynchronous_connection_failover_reset()
 The UDF asynchronous_connection_failover_reset() executed successfully.

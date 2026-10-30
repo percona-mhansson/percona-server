@@ -1,0 +1,26 @@
+#
+# Bug#39603575: MySQL server crashes around
+#               calculate_subquery_executions when evaluating a nested
+#               subquery expression inside an IN/NOT IN predicate.
+#
+# A nested IN subquery can be executed, and hence optimized, while the
+# parent query block is still folding a constant HAVING condition. At
+# that point the parent's QEP_TAB array has not been allocated yet, so
+# costing the nested subquery as if the parent plan were complete
+# dereferences a null qep_tab and crashes the server.
+#
+CREATE TABLE t3 (a INT, b INT);
+CREATE TABLE t4 (a INT, b INT);
+CREATE TABLE c1 (a INT) ENGINE=MyISAM;
+INSERT INTO t3 VALUES (1, 1), (2, 2), (3, 3), (NULL, NULL), (4, 4), (5, 5);
+INSERT INTO t4 VALUES (1, 1), (2, 2), (3, 3), (NULL, NULL), (4, 4), (5, 5);
+INSERT INTO c1 VALUES (1);
+SELECT /*+ MERGE(dt) */ dt.y
+FROM (SELECT c1.a + (1 IN (SELECT t4.a FROM t4)) AS y FROM c1) dt, t3
+WHERE t3.a <> dt.y HAVING dt.y > 0;
+y
+2
+2
+2
+2
+DROP TABLE t3, t4, c1;

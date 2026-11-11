@@ -99,6 +99,35 @@ EOF
 --let $corrupt_pattern= Invalid first BLOB page number 2
 --source suite/innodb/include/ibd2sdi_blob_corruption_case.inc
 
+--echo #
+--echo # PS-12018 ibd2sdi trusts the SDI record length and overruns the heap
+--echo # on a corrupted tablespace
+--echo #
+--echo # ibd2sdi must not trust the length of an externally stored SDI record:
+--echo # the in-page prefix length and the external length (BTR_EXTERN_LEN).
+--echo #
+
+--echo # External length 2^64 - 1, so the record length + 1 wraps to 0
+--let $corrupt_mode= ext_len_max
+--let $corrupt_pattern= Invalid external SDI length 18446744073709551615\. In-page length is 0, compressed SDI length is [0-9]+
+--source suite/innodb/include/ibd2sdi_blob_corruption_case.inc
+
+--echo # External length too large to allocate a buffer for
+--let $corrupt_mode= ext_len_huge
+--let $corrupt_pattern= Invalid external SDI length 9223372036854775807\. In-page length is 0, compressed SDI length is [0-9]+
+--source suite/innodb/include/ibd2sdi_blob_corruption_case.inc
+
+--echo # In-page prefix length other than 0 or 768
+--let $corrupt_mode= prefix_bad
+--let $corrupt_pattern= Invalid in-page SDI length 256
+--source suite/innodb/include/ibd2sdi_blob_corruption_case.inc
+
+--echo # In-page prefix length 768 and external length 2^64 - 768, so the
+--echo # record length wraps to 0
+--let $corrupt_mode= prefix_wrap
+--let $corrupt_pattern= Invalid external SDI length 18446744073709550848\. In-page length is 768, compressed SDI length is [0-9]+
+--source suite/innodb/include/ibd2sdi_blob_corruption_case.inc
+
 --echo # Compressed BLOB chain leads to a page which is not a compressed BLOB
 --echo # page, so fewer bytes are inflated than expected
 --let $corrupt_src= $MYSQLD_DATADIR/test/t2.ibd

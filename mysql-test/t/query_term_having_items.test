@@ -1,0 +1,54 @@
+--echo #
+--echo # Pushing ORDER BY of a parenthesized query expression down into its
+--echo # inner query block must also carry over select_n_having_items, or
+--echo # base_ref_items may be too small for hidden items created from the
+--echo # pushed-down window ordering (out-of-bounds write).
+--echo # Backport of mysql/mysql-server@7181c344ebd.
+--echo #
+
+CREATE TABLE t1 (a INT);
+INSERT INTO t1 VALUES (1), (2), (3);
+
+--echo # Window ORDER BY with column-free elements
+--sorted_result
+(SELECT a FROM t1)
+ORDER BY ROW_NUMBER() OVER (ORDER BY RAND(1), RAND(2), RAND(3), RAND(4),
+  RAND(5), RAND(6), RAND(7), RAND(8), RAND(9), RAND(10));
+
+--echo # Window PARTITION BY with column-free elements
+--sorted_result
+(SELECT a FROM t1)
+ORDER BY ROW_NUMBER() OVER (PARTITION BY RAND(1), RAND(2), RAND(3), RAND(4),
+  RAND(5), RAND(6), RAND(7), RAND(8), RAND(9), RAND(10));
+
+--echo # ORDER BY and LIMIT pushed down together
+SELECT COUNT(*) FROM
+  ((SELECT a FROM t1)
+   ORDER BY ROW_NUMBER() OVER (ORDER BY RAND(1), RAND(2), RAND(3), RAND(4),
+     RAND(5), RAND(6), RAND(7), RAND(8), RAND(9), RAND(10))
+   LIMIT 2) AS dt;
+
+--echo # Two levels of parentheses
+--sorted_result
+((SELECT a FROM t1))
+ORDER BY ROW_NUMBER() OVER (ORDER BY RAND(1), RAND(2), RAND(3), RAND(4),
+  RAND(5), RAND(6), RAND(7), RAND(8), RAND(9), RAND(10));
+
+--echo # Prepared statement, executed twice
+PREPARE s FROM
+'(SELECT a FROM t1)
+ ORDER BY ROW_NUMBER() OVER (ORDER BY RAND(1), RAND(2), RAND(3), RAND(4),
+   RAND(5), RAND(6), RAND(7), RAND(8), RAND(9), RAND(10))';
+--sorted_result
+EXECUTE s;
+--sorted_result
+EXECUTE s;
+DEALLOCATE PREPARE s;
+
+--echo # Control: the same query without parentheses
+--sorted_result
+SELECT a FROM t1
+ORDER BY ROW_NUMBER() OVER (ORDER BY RAND(1), RAND(2), RAND(3), RAND(4),
+  RAND(5), RAND(6), RAND(7), RAND(8), RAND(9), RAND(10));
+
+DROP TABLE t1;

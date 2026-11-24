@@ -1,0 +1,82 @@
+################################################################################
+# Verify that the replica rejects a worker info record whose checkpoint group
+# bitmap is larger than the bitmap used by the MTA recovery.
+#
+# When START REPLICA runs the MTA recovery, each record of
+# mysql.slave_worker_info is read into a bitmap of MTS_MAX_BITS_IN_GROUP bits,
+# that is 65535 bytes. The number of bytes to copy is the stored
+# Checkpoint_group_size value.
+#
+# Without the fix, a record whose Checkpoint_group_size and
+# Checkpoint_group_bitmap are larger than 65535 bytes overflows that heap
+# buffer. The buffer is rounded up to 32-bit words (65536 bytes), so the test
+# uses a much larger value to write past the allocation. A release build continues with a corrupted heap, a debug build
+# asserts after the overflow, and an ASAN build reports a
+# heap-buffer-overflow in Slave_worker::read_info().
+#
+# With the fix, the record is rejected before it is copied and
+# START REPLICA fails with an error.
+#
+# The MTA recovery is skipped when SOURCE_AUTO_POSITION is enabled, so the
+# test runs in the rpl_nogtid suite.
+################################################################################
+
+--source include/have_binlog_format_row.inc
+--source include/have_slave_repository_type_table.inc
+--source include/master-slave.inc
+
+--echo #
+--echo # 1. Run the applier with two workers, so that the worker info
+--echo #    records are stored and the next START REPLICA runs the
+--echo #    MTA recovery.
+--source include/rpl_connection_slave.inc
+--source include/stop_slave_sql.inc
+SET @save_replica_parallel_workers = @@global.replica_parallel_workers;
+SET @@global.replica_parallel_workers = 2;
+--source include/start_slave_sql.inc
+
+--source include/rpl_connection_master.inc
+CREATE TABLE t1 (c1 INT PRIMARY KEY);
+INSERT INTO t1 VALUES (1), (2), (3);
+--source include/sync_slave_sql_with_master.inc
+--source include/stop_slave_sql.inc
+
+--let $assert_text = The worker info table has one record per worker
+--let $assert_cond = [SELECT COUNT(*) FROM mysql.slave_worker_info] = 2
+--source include/assert.inc
+
+--echo #
+--echo # 2. Store a checkpoint group bitmap that is larger than the bitmap
+--echo #    used by the MTA recovery (65535 bytes, allocated as 65536 bytes).
+--echo #    A BLOB holds at most 65535 bytes, so the column is widened first.
+call mtr.add_suppression("Error reading replica worker configuration");
+call mtr.add_suppression("Error creating applier metadata: Failed to initialize the worker info structure");
+
+--let $worker_id = `SELECT MIN(Id) FROM mysql.slave_worker_info`
+--disable_query_log
+--eval SELECT Checkpoint_group_size, Checkpoint_group_bitmap INTO @save_size, @save_bitmap FROM mysql.slave_worker_info WHERE Id = $worker_id
+--enable_query_log
+
+ALTER TABLE mysql.slave_worker_info MODIFY Checkpoint_group_bitmap LONGBLOB NOT NULL;
+--replace_result $worker_id WORKER_ID
+--eval UPDATE mysql.slave_worker_info SET Checkpoint_group_size = 131072, Checkpoint_group_bitmap = REPEAT('x', 131072) WHERE Id = $worker_id
+
+--echo #
+--echo # 3. START REPLICA must reject the record instead of copying it.
+--error ER_CONNECTION_METADATA
+START REPLICA SQL_THREAD;
+
+--echo #
+--echo # 4. Clean up.
+--replace_result $worker_id WORKER_ID
+--eval UPDATE mysql.slave_worker_info SET Checkpoint_group_size = @save_size, Checkpoint_group_bitmap = @save_bitmap WHERE Id = $worker_id
+ALTER TABLE mysql.slave_worker_info MODIFY Checkpoint_group_bitmap BLOB NOT NULL;
+
+--disable_warnings
+SET @@global.replica_parallel_workers = @save_replica_parallel_workers;
+--enable_warnings
+--source include/start_slave_sql.inc
+
+--source include/rpl_connection_master.inc
+DROP TABLE t1;
+--source include/rpl_end.inc

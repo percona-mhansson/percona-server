@@ -23861,6 +23861,84 @@ static void test_bug36686351() {
 }
 
 /*
+  Bug#40155372: Improve escaping of multibyte lead bytes.
+
+  1. In GB18030, a lead byte followed by an invalid second byte must be
+     escaped. Otherwise the backslash that escapes the following quote
+     forms a valid character with the lead byte, and the quote ends the
+     string literal.
+  2. A backtick-quoted identifier must not contain a lead byte that does
+     not start a valid character, because the closing backtick could form
+     a valid character with it.
+*/
+static MYSQL *bug40155372_connect(const char *charset) {
+  MYSQL *lmysql = mysql_client_init(nullptr);
+  DIE_UNLESS(lmysql != nullptr);
+  DIE_UNLESS(mysql_options(lmysql, MYSQL_SET_CHARSET_NAME, charset) == 0);
+  if (!mysql_real_connect(lmysql, opt_host, opt_user, opt_password, current_db,
+                          opt_port, opt_unix_socket, 0)) {
+    myerror("connection failed");
+    exit(1);
+  }
+  int rc = mysql_query(lmysql, "SET SQL_MODE=''");
+  myquery(rc);
+  return lmysql;
+}
+
+static void test_bug40155372() {
+  char out[16];
+  char query[64];
+  ulong len;
+  int rc;
+
+  myheader("test_bug40155372");
+
+  MYSQL *lmysql = bug40155372_connect("gb18030");
+
+  /* 0x81 is a lead byte and 0x27 is not a valid second byte. */
+  len = mysql_real_escape_string_quote(lmysql, out, "\x81\x27", 2, '\'');
+  DIE_UNLESS(len == 4);
+  DIE_UNLESS(memcmp(out, "\x5c\x81\x5c\x27", 4) == 0);
+
+  /* The server must read the escaped string back as the two input bytes. */
+  const int query_len =
+      snprintf(query, sizeof(query), "SELECT LENGTH('%s')", out);
+  rc = mysql_real_query(lmysql, query, (ulong)query_len);
+  myquery(rc);
+  MYSQL_RES *res = mysql_store_result(lmysql);
+  mytest(res);
+  MYSQL_ROW row = mysql_fetch_row(res);
+  DIE_UNLESS(row != nullptr && strcmp(row[0], "2") == 0);
+  mysql_free_result(res);
+
+  /* A lead byte at the end of a backtick-quoted identifier is rejected. */
+  len = mysql_real_escape_string_quote(lmysql, out, "a\x81", 2, '`');
+  DIE_UNLESS(len == (ulong)-1);
+  DIE_UNLESS(mysql_errno(lmysql) == CR_UNKNOWN_ERROR);
+  DIE_UNLESS(out[0] == 0);
+
+  /* A valid two-byte character in an identifier is kept. */
+  len = mysql_real_escape_string_quote(lmysql, out, "\x81\x40", 2, '`');
+  DIE_UNLESS(len == 2);
+  DIE_UNLESS(memcmp(out, "\x81\x40", 2) == 0);
+
+  mysql_close(lmysql);
+
+  lmysql = bug40155372_connect("gbk");
+
+  len = mysql_real_escape_string_quote(lmysql, out, "a\x81", 2, '`');
+  DIE_UNLESS(len == (ulong)-1);
+  DIE_UNLESS(mysql_errno(lmysql) == CR_UNKNOWN_ERROR);
+
+  /* Backticks are still doubled. */
+  len = mysql_real_escape_string_quote(lmysql, out, "a`b", 3, '`');
+  DIE_UNLESS(len == 4);
+  DIE_UNLESS(memcmp(out, "a``b", 4) == 0);
+
+  mysql_close(lmysql);
+}
+
+/*
   Bug#39740351: Missing minimum length check in read_binary_datetime
   causes out of bounds read and field misalignment.
 
@@ -24302,6 +24380,7 @@ static struct my_tests_st my_tests[] = {
     {"test_bug39740351", test_bug39740351},
     {"test_bug36891894", test_bug36891894},
     {"test_bug36686351", test_bug36686351},
+    {"test_bug40155372", test_bug40155372},
     {nullptr, nullptr}};
 
 static struct my_tests_st *get_my_tests() { return my_tests; }

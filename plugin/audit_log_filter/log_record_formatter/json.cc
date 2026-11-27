@@ -391,15 +391,15 @@ AuditRecordString LogRecordFormatterJson::apply(
          << R"(    "connection_id": )" << audit_record.event->connection_id
          << ",\n"
          << R"(    "account": { "user": ")"
-         << make_escaped_string(&audit_record.event->user) << R"(", "host": ")"
-         << make_escaped_string(&audit_record.event->host) << R"(" },)"
+         << make_escaped_name(&audit_record.event->user) << R"(", "host": ")"
+         << make_escaped_name(&audit_record.event->host) << R"(" },)"
          << "\n"
          << R"(    "login": { "user": ")"
-         << make_escaped_string(&audit_record.event->user) << R"(", "os": ")"
-         << make_escaped_string(&audit_record.event->external_user)
-         << R"(", "ip": ")" << make_escaped_string(&audit_record.event->ip)
+         << make_escaped_name(&audit_record.event->user) << R"(", "os": ")"
+         << make_escaped_name(&audit_record.event->external_user)
+         << R"(", "ip": ")" << make_escaped_name(&audit_record.event->ip)
          << R"(", "proxy": ")"
-         << make_escaped_string(&audit_record.event->proxy_user) << R"(" },)"
+         << make_escaped_name(&audit_record.event->proxy_user) << R"(" },)"
          << "\n"
          << R"(    "connection_data": {)"
          << "\n"
@@ -408,7 +408,7 @@ AuditRecordString LogRecordFormatterJson::apply(
          << "\",\n"
          << R"(      "status": )" << audit_record.event->status << ",\n"
          << R"(      "db": ")"
-         << make_escaped_string(&audit_record.event->database) << "\"\n"
+         << make_escaped_name(&audit_record.event->database) << "\"\n"
          << "    }" << extra_attrs_to_string(audit_record.extended_info)
          << "\n  }";
 
@@ -442,9 +442,9 @@ AuditRecordString LogRecordFormatterJson::apply(
          << R"(    "table_access_data": {)"
          << "\n"
          << R"(      "db": ")"
-         << make_escaped_string(&audit_record.event->table_database) << "\",\n"
+         << make_escaped_name(&audit_record.event->table_database) << "\",\n"
          << R"(      "table": ")"
-         << make_escaped_string(&audit_record.event->table_name) << "\",\n"
+         << make_escaped_name(&audit_record.event->table_name) << "\",\n"
          << R"(      "query": ")"
          << (audit_record.extended_info.digest.empty()
                  ? make_escaped_string(&audit_record.event->query)
@@ -485,7 +485,7 @@ AuditRecordString LogRecordFormatterJson::apply(
          << R"(    "global_variable_data": {)"
          << "\n"
          << R"(      "name": ")"
-         << make_escaped_string(&audit_record.event->variable_name) << "\",\n"
+         << make_escaped_name(&audit_record.event->variable_name) << "\",\n"
          << R"(      "value": ")"
          << make_escaped_string(&audit_record.event->variable_value) << "\",\n"
          << R"(      "sql_command": ")"
@@ -668,10 +668,10 @@ AuditRecordString LogRecordFormatterJson::apply(
          << ",\n"
          << R"(    "stored_program_data": {)"
          << "\n"
-         << R"(      "name": ")"
-         << make_escaped_string(&audit_record.event->name) << "\",\n"
+         << R"(      "name": ")" << make_escaped_name(&audit_record.event->name)
+         << "\",\n"
          << R"(      "db": ")"
-         << make_escaped_string(&audit_record.event->database) << "\",\n"
+         << make_escaped_name(&audit_record.event->database) << "\",\n"
          << R"(      "query": ")"
          << (audit_record.extended_info.digest.empty()
                  ? make_escaped_string(&audit_record.event->query)
@@ -710,18 +710,18 @@ AuditRecordString LogRecordFormatterJson::apply(
          << R"(    "connection_id": )" << audit_record.event->connection_id
          << ",\n"
          << R"(    "account": { "user": ")"
-         << make_escaped_string(&audit_record.event->user) << R"(", "host": ")"
-         << make_escaped_string(&audit_record.event->host) << R"(" },)"
+         << make_escaped_name(&audit_record.event->user) << R"(", "host": ")"
+         << make_escaped_name(&audit_record.event->host) << R"(" },)"
          << "\n"
          << R"(    "authentication_data": {)"
          << "\n"
          << R"(      "auth_plugin": ")"
-         << make_escaped_string(&audit_record.event->authentication_plugin)
+         << make_escaped_name(&audit_record.event->authentication_plugin)
          << "\",\n"
          << R"(      "new_account": { "user": ")"
-         << make_escaped_string(&audit_record.event->new_user)
+         << make_escaped_name(&audit_record.event->new_user)
          << R"(", "host": ")"
-         << make_escaped_string(&audit_record.event->new_host) << R"(" },)"
+         << make_escaped_name(&audit_record.event->new_host) << R"(" },)"
          << "\n"
          << R"(      "status": )" << audit_record.event->status << ",\n"
          << R"(      "query": ")"

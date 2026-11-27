@@ -265,6 +265,17 @@ class LogRecordFormatterBase {
       const MYSQL_LEX_CSTRING *in) const noexcept;
 
   /**
+   * @brief Apply escaping rules to a name passed with an event, e.g. of
+   *        a database, a table or a user. The name ends at the first NUL
+   *        byte within its length, see @ref event_name_view.
+   *
+   * @param in Name to be escaped
+   * @return Escaped name
+   */
+  [[nodiscard]] std::string make_escaped_name(
+      const MYSQL_LEX_CSTRING *in) const noexcept;
+
+  /**
    * @brief Get string representation of audit event class name.
    *
    * @param event_class Audit event class

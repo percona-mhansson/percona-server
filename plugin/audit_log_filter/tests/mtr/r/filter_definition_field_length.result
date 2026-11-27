@@ -1,0 +1,266 @@
+#
+# PS-12095: a string field of an event has the length the server reports
+# for it, e.g. query.str with a NUL byte in a comment and variable_value.str
+# of an integer variable
+#
+CREATE USER nul_user@localhost;
+GRANT SELECT ON test.* TO nul_user@localhost;
+#
+# Logging: the text after the NUL is a part of query.str, one query start
+# event matches
+SELECT audit_log_filter_set_filter('nul_log', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "nul_secret"}}]}}}}}}');
+audit_log_filter_set_filter('nul_log', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "nul_secret"}}]}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_log');
+audit_log_filter_set_user('nul_user@localhost', 'nul_log')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+#
+# Value comparison: the whole statement matches, the text before the NUL
+# does not
+SELECT audit_log_filter_set_filter('nul_value', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"field": {"name": "query.str", "value": "SELECT 1 /*\\u0000*/ AS nul_secret"}}}}}}');
+audit_log_filter_set_filter('nul_value', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"field": {"name": "query.str", "value": "SELECT 1 /*\\u0000*/ AS nul_secret"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_value');
+audit_log_filter_set_user('nul_user@localhost', 'nul_value')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SELECT audit_log_filter_set_filter('nul_prefix', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"field": {"name": "query.str", "value": "SELECT 1 /*"}}}}}}');
+audit_log_filter_set_filter('nul_prefix', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"field": {"name": "query.str", "value": "SELECT 1 /*"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_prefix');
+audit_log_filter_set_user('nul_user@localhost', 'nul_prefix')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+#
+# string_find(): a NUL in the searched string is kept, only the
+# statement with the NUL matches
+SELECT audit_log_filter_set_filter('nul_find', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "\\u0000*/ AS nul_secret"}}]}}}}}}');
+audit_log_filter_set_filter('nul_find', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "\\u0000*/ AS nul_secret"}}]}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_find');
+audit_log_filter_set_user('nul_user@localhost', 'nul_find')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+#
+# query_digest(): a NUL in a digest is kept, so only the exact digest
+# matches
+SELECT audit_log_filter_set_filter('digest_exact', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "query_digest", "args": [{"string": {"string": "SELECT ? AS `nul_secret`"}}]}}}}}}');
+audit_log_filter_set_filter('digest_exact', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "query_digest", "args": [{"string": {"string": "SELECT ? AS `nul_secret`"}}]}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'digest_exact');
+audit_log_filter_set_user('nul_user@localhost', 'digest_exact')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SELECT audit_log_filter_set_filter('digest_nul', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "query_digest", "args": [{"string": {"string": "SELECT ? AS `nul_secret`\\u0000junk"}}]}}}}}}');
+audit_log_filter_set_filter('digest_nul', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "query_digest", "args": [{"string": {"string": "SELECT ? AS `nul_secret`\\u0000junk"}}]}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'digest_nul');
+audit_log_filter_set_user('nul_user@localhost', 'digest_nul')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+#
+# A value or a field name with a NUL is not the value or the name it
+# starts with, so the condition does not match. A connect event has
+# status 0 and connection_type 2 ("::socket"), and a query start event
+# has the field query.str
+SELECT audit_log_filter_set_filter('nul_name_1', '{"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "status", "value": "0"}}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_name_1');
+audit_log_filter_set_user('nul_user@localhost', 'nul_name_1')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SELECT audit_log_filter_set_filter('nul_name_2', '{"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "status", "value": "0\\u0000x"}}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_name_2');
+audit_log_filter_set_user('nul_user@localhost', 'nul_name_2')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+SELECT audit_log_filter_set_filter('nul_name_3', '{"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "connection_type", "value": "::socket"}}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_name_3');
+audit_log_filter_set_user('nul_user@localhost', 'nul_name_3')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SELECT audit_log_filter_set_filter('nul_name_4', '{"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "connection_type", "value": "::socket\\u0000x"}}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_name_4');
+audit_log_filter_set_user('nul_user@localhost', 'nul_name_4')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+SELECT audit_log_filter_set_filter('nul_name_5', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "nul_secret"}}]}}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_name_5');
+audit_log_filter_set_user('nul_user@localhost', 'nul_name_5')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SELECT audit_log_filter_set_filter('nul_name_6', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str\\u0000x"}}, {"string": {"string": "nul_secret"}}]}}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_name_6');
+audit_log_filter_set_user('nul_user@localhost', 'nul_name_6')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+#
+# Blocking: the query start event is aborted
+SELECT audit_log_filter_set_filter('nul_block', '{"filter": {"class": {"name": "query", "event": {"name": "start", "abort": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "nul_secret"}}]}}}}}}');
+audit_log_filter_set_filter('nul_block', '{"filter": {"class": {"name": "query", "event": {"name": "start", "abort": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "nul_secret"}}]}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_block');
+audit_log_filter_set_user('nul_user@localhost', 'nul_block')
+OK
+ERROR 3164 (HY000) at line <n>: Aborted by Audit API ('MYSQL_AUDIT_QUERY_START';1).
+#
+# Value of a global variable: variable_value.str is the value that is
+# logged, for an integer, a real and a string variable
+SET @saved_net_retry_count = @@global.net_retry_count;
+SET @saved_long_query_time = @@global.long_query_time;
+SET @saved_init_replica = @@global.init_replica;
+SET GLOBAL net_retry_count = 4321;
+SET GLOBAL long_query_time = 75.5;
+SET GLOBAL init_replica = 'SET @var_value = 1';
+SELECT audit_log_filter_set_filter('var_value_1', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "4321"}}}}}}');
+audit_log_filter_set_filter('var_value_1', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "4321"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'var_value_1');
+audit_log_filter_set_user('nul_user@localhost', 'var_value_1')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT @@global.net_retry_count, @@global.long_query_time, @@global.init_replica;
+@@global.net_retry_count	@@global.long_query_time	@@global.init_replica
+4321	75.500000	SET @var_value = 1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SELECT audit_log_filter_set_filter('var_value_2', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.length", "value": "4"}}}}}}');
+audit_log_filter_set_filter('var_value_2', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.length", "value": "4"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'var_value_2');
+audit_log_filter_set_user('nul_user@localhost', 'var_value_2')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT @@global.net_retry_count, @@global.long_query_time, @@global.init_replica;
+@@global.net_retry_count	@@global.long_query_time	@@global.init_replica
+4321	75.500000	SET @var_value = 1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SELECT audit_log_filter_set_filter('var_value_3', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "432"}}}}}}');
+audit_log_filter_set_filter('var_value_3', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "432"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'var_value_3');
+audit_log_filter_set_user('nul_user@localhost', 'var_value_3')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT @@global.net_retry_count, @@global.long_query_time, @@global.init_replica;
+@@global.net_retry_count	@@global.long_query_time	@@global.init_replica
+4321	75.500000	SET @var_value = 1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+SELECT audit_log_filter_set_filter('var_value_4', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "43210"}}}}}}');
+audit_log_filter_set_filter('var_value_4', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "43210"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'var_value_4');
+audit_log_filter_set_user('nul_user@localhost', 'var_value_4')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT @@global.net_retry_count, @@global.long_query_time, @@global.init_replica;
+@@global.net_retry_count	@@global.long_query_time	@@global.init_replica
+4321	75.500000	SET @var_value = 1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+SELECT audit_log_filter_set_filter('var_value_5', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "75.500000"}}}}}}');
+audit_log_filter_set_filter('var_value_5', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "75.500000"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'var_value_5');
+audit_log_filter_set_user('nul_user@localhost', 'var_value_5')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT @@global.net_retry_count, @@global.long_query_time, @@global.init_replica;
+@@global.net_retry_count	@@global.long_query_time	@@global.init_replica
+4321	75.500000	SET @var_value = 1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SELECT audit_log_filter_set_filter('var_value_6', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "SET @var_value = 1"}}}}}}');
+audit_log_filter_set_filter('var_value_6', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {"name": "variable_value.str", "value": "SET @var_value = 1"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'var_value_6');
+audit_log_filter_set_user('nul_user@localhost', 'var_value_6')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT @@global.net_retry_count, @@global.long_query_time, @@global.init_replica;
+@@global.net_retry_count	@@global.long_query_time	@@global.init_replica
+4321	75.500000	SET @var_value = 1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+SET GLOBAL net_retry_count = @saved_net_retry_count;
+SET GLOBAL long_query_time = @saved_long_query_time;
+SET GLOBAL init_replica = @saved_init_replica;
+#
+# A parse error reports the SQL command name "error" with length 5
+SELECT audit_log_filter_set_filter('parse_error', '{"filter":{"class":{"name":"general","event":{"name":"error","log":{"and":[{"field":{"name":"general_sql_command.str","value":"error"}},{"field":{"name":"general_sql_command.length","value":"5"}}]}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('nul_user@localhost', 'parse_error') AS result;
+result
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELEC 1;
+ERROR 42000: You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEC 1' at line 1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+#
+# Cleanup
+SELECT audit_log_filter_remove_user('nul_user@localhost');
+audit_log_filter_remove_user('nul_user@localhost')
+OK
+DROP USER nul_user@localhost;

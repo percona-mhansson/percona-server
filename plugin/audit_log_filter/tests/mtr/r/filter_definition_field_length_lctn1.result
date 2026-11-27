@@ -1,0 +1,134 @@
+#
+# PS-12095: the value of a name field ends where the name ends. With
+# lower_case_table_names=1 the server reports for a database name the
+# length it had before the conversion to lower case, and U+0130 has two
+# bytes while its lower case form has one
+#
+CREATE DATABASE billing;
+CREATE TABLE billing.accounts (s1 INT);
+INSERT INTO billing.accounts VALUES (1);
+CREATE DATABASE `DBİ`;
+CREATE TABLE `DBİ`.`TİT` (s1 INT);
+INSERT INTO `DBİ`.`TİT` VALUES (2);
+CREATE USER lctn_user@localhost;
+GRANT SELECT ON billing.* TO lctn_user@localhost;
+GRANT SELECT ON dbi.* TO lctn_user@localhost;
+#
+# Logging by the database name of a table and of a connection
+SELECT audit_log_filter_set_filter('log_billing', '{"filter": {"class": [{"name": "table_access", "event": {"name": "read", "log": {"field": {"name": "table_database.str", "value": "billing"}}}}, {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "database.str", "value": "billing"}}}}]}}');
+audit_log_filter_set_filter('log_billing', '{"filter": {"class": [{"name": "table_access", "event": {"name": "read", "log": {"field": {"name": "table_database.str", "value": "billing"}}}}, {"name": "connection", "event": {"name": "connect", "log": {"field
+OK
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'log_billing');
+audit_log_filter_set_user('lctn_user@localhost', 'log_billing')
+OK
+# The name as it is stored: one connect and one read event
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT * FROM billing.accounts;
+s1
+1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+2
+# The name with U+0130: one connect and three read events
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT * FROM accounts;
+s1
+1
+SELECT * FROM `BİLLİNG`.accounts;
+s1
+1
+SELECT * FROM `bİllİng`.accounts;
+s1
+1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+4
+#
+# Logging by the names of a table and of its database: five read events
+SELECT audit_log_filter_set_filter('log_dbi_tit', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "log": {"and": [{"field": {"name": "table_name.str", "value": "tit"}}, {"field": {"name": "table_database.str", "value": "dbi"}}]}}}}}');
+audit_log_filter_set_filter('log_dbi_tit', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "log": {"and": [{"field": {"name": "table_name.str", "value": "tit"}}, {"field": {"name": "table_database.str", "value": "dbi"}}]}}}}}')
+OK
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'log_dbi_tit');
+audit_log_filter_set_user('lctn_user@localhost', 'log_dbi_tit')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT * FROM dbi.tit;
+s1
+2
+SELECT * FROM `DBİ`.`TİT`;
+s1
+2
+SELECT * FROM `DBİ`.`TİT` AS `Aİ`;
+s1
+2
+USE `DBİ`;
+SELECT * FROM `TİT`;
+s1
+2
+PREPARE stmt FROM 'SELECT * FROM `DBİ`.`TİT`';
+EXECUTE stmt;
+s1
+2
+DEALLOCATE PREPARE stmt;
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+5
+#
+# The name is written to the log as its value, without the bytes which
+# follow it within the reported length
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'log_billing');
+audit_log_filter_set_user('lctn_user@localhost', 'log_billing')
+OK
+SELECT * FROM `BİLLİNG`.accounts;
+s1
+1
+SELECT JSON_LENGTH(@content) AS events, JSON_EXTRACT(@content, '$[0].connection_data.db') AS connection_db, JSON_EXTRACT(@content, '$[1].table_access_data.db') AS table_db;
+events	connection_db	table_db
+2	"billing"	"billing"
+#
+# The length field of a name has the length of its value, 7 for this
+# database: one connect and one read event
+SELECT audit_log_filter_set_filter('log_length', '{"filter": {"class": [{"name": "table_access", "event": {"name": "read", "log": {"field": {"name": "table_database.length", "value": "7"}}}}, {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "database.length", "value": "7"}}}}]}}');
+audit_log_filter_set_filter('log_length', '{"filter": {"class": [{"name": "table_access", "event": {"name": "read", "log": {"field": {"name": "table_database.length", "value": "7"}}}}, {"name": "connection", "event": {"name": "connect", "log": {"field": {
+OK
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'log_length');
+audit_log_filter_set_user('lctn_user@localhost', 'log_length')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT * FROM `BİLLİNG`.accounts;
+s1
+1
+SELECT * FROM `DBİ`.`TİT`;
+s1
+2
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+2
+#
+# Blocking by the database name of a table
+SELECT audit_log_filter_set_filter('abort_billing', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "abort": {"field": {"name": "table_database.str", "value": "billing"}}}}}}');
+audit_log_filter_set_filter('abort_billing', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "abort": {"field": {"name": "table_database.str", "value": "billing"}}}}}}')
+OK
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'abort_billing');
+audit_log_filter_set_user('lctn_user@localhost', 'abort_billing')
+OK
+SELECT * FROM billing.accounts;
+ERROR HY000: Aborted by Audit API ('MYSQL_AUDIT_TABLE_ACCESS_READ';1).
+SELECT * FROM `BİLLİNG`.accounts;
+ERROR HY000: Aborted by Audit API ('MYSQL_AUDIT_TABLE_ACCESS_READ';1).
+SELECT * FROM `bİllİng`.accounts;
+ERROR HY000: Aborted by Audit API ('MYSQL_AUDIT_TABLE_ACCESS_READ';1).
+USE `BİLLİNG`;
+SELECT * FROM accounts;
+ERROR HY000: Aborted by Audit API ('MYSQL_AUDIT_TABLE_ACCESS_READ';1).
+SELECT * FROM dbi.tit;
+s1
+2
+#
+# Cleanup
+SELECT audit_log_filter_remove_user('lctn_user@localhost');
+audit_log_filter_remove_user('lctn_user@localhost')
+OK
+DROP USER lctn_user@localhost;
+DROP DATABASE billing;
+DROP DATABASE `DBİ`;

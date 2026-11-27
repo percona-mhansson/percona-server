@@ -1,0 +1,182 @@
+--echo #
+--echo # A name in a filter definition is used whole: a name with a NUL byte is
+--echo # not the valid name it starts with. The definition is rejected, unless
+--echo # the name is one of a class, an event or a field in a condition, which
+--echo # are not compared with a list of valid names: the definition is
+--echo # accepted then and does not match the events the valid name matches
+--echo #
+
+--source audit_tables_init.inc
+
+--disable_query_log
+call mtr.add_suppression("Plugin audit_log_filter reported: 'Wrong JSON filter 'name_nul[0-9]*' format");
+call mtr.add_suppression("Plugin audit_log_filter reported: 'Wrong argument: incorrect rule definition");
+call mtr.add_suppression("Plugin audit_log_filter reported: 'Event field '.*' cannot be replaced");
+--enable_query_log
+
+--let $pass = 1
+while ($pass <= 2)
+{
+  if ($pass == 1)
+  {
+    --echo #
+    --echo # The definitions with valid names are accepted
+    --let $nul =
+    --let $prefix = name
+  }
+  if ($pass == 2)
+  {
+    --echo #
+    --echo # The same definitions with a NUL byte and a character after a name
+    --let $nul = \\\\u0000x
+    --let $prefix = name_nul
+  }
+
+  --let $case = 1
+  while ($case <= 16)
+  {
+    if ($case == 1)
+    {
+      --let $what = the name of a class
+      --let $definition = {"filter": {"class": {"name": "connection$nul"}}}
+    }
+    if ($case == 2)
+    {
+      --let $what = the name of a class in a list
+      --let $definition = {"filter": {"class": {"name": ["general", "connection$nul"]}}}
+    }
+    if ($case == 3)
+    {
+      --let $what = the name of an event
+      --let $definition = {"filter": {"class": {"name": "connection", "event": {"name": "connect$nul"}}}}
+    }
+    if ($case == 4)
+    {
+      --let $what = the name of an event in a list
+      --let $definition = {"filter": {"class": {"name": "connection", "event": {"name": ["disconnect", "connect$nul"]}}}}
+    }
+    if ($case == 5)
+    {
+      --let $what = the kind of a condition
+      --let $definition = {"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field$nul": {"name": "status", "value": "0"}}}}}}
+    }
+    if ($case == 6)
+    {
+      --let $what = the name of a field in a condition
+      --let $definition = {"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "status$nul", "value": "0"}}}}}}
+    }
+    if ($case == 7)
+    {
+      --let $what = the name of a function
+      --let $definition = {"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find$nul", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}
+    }
+    if ($case == 8)
+    {
+      --let $what = the type of a function argument
+      --let $definition = {"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string$nul": {"field": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}
+    }
+    if ($case == 9)
+    {
+      --let $what = the source of a function argument
+      --let $definition = {"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field$nul": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}
+    }
+    if ($case == 10)
+    {
+      --let $what = the kind of a print action
+      --let $definition = {"filter": {"class": {"name": "table_access", "event": {"name": "read", "print": {"field$nul": {"name": "query.str", "print": false, "replace": {"function": {"name": "query_digest"}}}}}}}}
+    }
+    if ($case == 11)
+    {
+      --let $what = the name of a replaced field
+      --let $definition = {"filter": {"class": {"name": "table_access", "event": {"name": "read", "print": {"field": {"name": "query.str$nul", "print": false, "replace": {"function": {"name": "query_digest"}}}}}}}}
+    }
+    if ($case == 12)
+    {
+      --let $what = the tag of query attributes
+      --let $definition = {"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"query_attributes": {"tag": "query_attributes$nul", "element": [{"name": "attr1"}]}}}}}}
+    }
+    if ($case == 13)
+    {
+      --let $what = the name of a query attribute
+      --let $definition = {"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"query_attributes": {"tag": "query_attributes", "element": [{"name": "attr1$nul"}]}}}}}}
+    }
+    if ($case == 14)
+    {
+      --let $what = the tag of service elements
+      --let $definition = {"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics$nul", "element": [{"name": "query_time", "type": "double"}]}}}}}}
+    }
+    if ($case == 15)
+    {
+      --let $what = the name of a service element
+      --let $definition = {"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics", "element": [{"name": "query_time$nul", "type": "double"}]}}}}}}
+    }
+    if ($case == 16)
+    {
+      --let $what = the type of a service element
+      --let $definition = {"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics", "element": [{"name": "query_time", "type": "double$nul"}]}}}}}}
+    }
+
+    --echo # $case: $what
+    eval SELECT audit_log_filter_set_filter('$prefix$case', '$definition') AS result;
+    --inc $case
+  }
+  --inc $pass
+}
+
+--echo #
+--echo # The error log has the whole name
+--let $assert_text = The error log has the whole name of the function
+--let $assert_file = $MYSQLTEST_VARDIR/log/mysqld.1.err
+--let $assert_select = unknown function name 'string_find.u0000x'
+--let $assert_count = 1
+--let $assert_only_after = CURRENT_TEST: audit_log_filter.filter_definition_validate_name_nul
+--source include/assert_grep.inc
+
+--echo #
+--echo # The accepted definitions with a NUL byte in the name of a class, of an
+--echo # event and of a field do not log the connect event which the
+--echo # definitions with the valid names log
+CREATE USER name_user@localhost;
+--source include/count_sessions.inc
+
+--let $pass = 1
+while ($pass <= 2)
+{
+  --let $prefix = name
+  if ($pass == 2)
+  {
+    --let $prefix = name_nul
+  }
+
+  --let $case = 1
+  while ($case <= 6)
+  {
+    eval SELECT audit_log_filter_set_user('name_user@localhost', '$prefix$case') AS result;
+    SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+    --connect (name_con, localhost, name_user,, test)
+    --connection default
+    --disconnect name_con
+    --source include/wait_until_count_sessions.inc
+    SELECT VARIABLE_VALUE - @written > 0 AS logged FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+
+    # The cases 1, 3 and 6
+    if ($case == 3)
+    {
+      --inc $case
+      --inc $case
+    }
+    if ($case == 1)
+    {
+      --inc $case
+    }
+    --inc $case
+  }
+  --inc $pass
+}
+
+--echo #
+--echo # Cleanup
+SELECT audit_log_filter_remove_user('name_user@localhost');
+DROP USER name_user@localhost;
+
+--source audit_tables_cleanup.inc

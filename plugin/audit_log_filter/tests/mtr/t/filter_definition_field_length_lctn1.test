@@ -1,0 +1,120 @@
+--echo #
+--echo # PS-12095: the value of a name field ends where the name ends. With
+--echo # lower_case_table_names=1 the server reports for a database name the
+--echo # length it had before the conversion to lower case, and U+0130 has two
+--echo # bytes while its lower case form has one
+--echo #
+
+--source include/have_lowercase1.inc
+--source audit_tables_init.inc
+
+CREATE DATABASE billing;
+CREATE TABLE billing.accounts (s1 INT);
+INSERT INTO billing.accounts VALUES (1);
+CREATE DATABASE `DBİ`;
+CREATE TABLE `DBİ`.`TİT` (s1 INT);
+INSERT INTO `DBİ`.`TİT` VALUES (2);
+CREATE USER lctn_user@localhost;
+GRANT SELECT ON billing.* TO lctn_user@localhost;
+GRANT SELECT ON dbi.* TO lctn_user@localhost;
+
+--let $written_before = SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written'
+--let $written_after = SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written'
+
+--echo #
+--echo # Logging by the database name of a table and of a connection
+SELECT audit_log_filter_set_filter('log_billing', '{"filter": {"class": [{"name": "table_access", "event": {"name": "read", "log": {"field": {"name": "table_database.str", "value": "billing"}}}}, {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "database.str", "value": "billing"}}}}]}}');
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'log_billing');
+
+--echo # The name as it is stored: one connect and one read event
+--eval $written_before
+--connect (lctn_con, localhost, lctn_user,, billing)
+SELECT * FROM billing.accounts;
+--connection default
+--disconnect lctn_con
+--eval $written_after
+
+--echo # The name with U+0130: one connect and three read events
+--eval $written_before
+--connect (lctn_con, localhost, lctn_user,, BİLLİNG)
+SELECT * FROM accounts;
+SELECT * FROM `BİLLİNG`.accounts;
+SELECT * FROM `bİllİng`.accounts;
+--connection default
+--disconnect lctn_con
+--eval $written_after
+
+--echo #
+--echo # Logging by the names of a table and of its database: five read events
+SELECT audit_log_filter_set_filter('log_dbi_tit', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "log": {"and": [{"field": {"name": "table_name.str", "value": "tit"}}, {"field": {"name": "table_database.str", "value": "dbi"}}]}}}}}');
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'log_dbi_tit');
+--eval $written_before
+--connect (lctn_con, localhost, lctn_user,, billing)
+SELECT * FROM dbi.tit;
+SELECT * FROM `DBİ`.`TİT`;
+SELECT * FROM `DBİ`.`TİT` AS `Aİ`;
+USE `DBİ`;
+SELECT * FROM `TİT`;
+PREPARE stmt FROM 'SELECT * FROM `DBİ`.`TİT`';
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+--connection default
+--disconnect lctn_con
+--eval $written_after
+
+--echo #
+--echo # The name is written to the log as its value, without the bytes which
+--echo # follow it within the reported length
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'log_billing');
+--disable_query_log
+SET @audit_filter_log_name = audit_log_rotate();
+--enable_query_log
+--connect (lctn_con, localhost, lctn_user,, BİLLİNG)
+SELECT * FROM `BİLLİNG`.accounts;
+--connection default
+--disconnect lctn_con
+--disable_query_log
+SET @audit_filter_log_name = audit_log_rotate();
+SET @content = CAST(CONVERT(LOAD_FILE(CONCAT(@@global.datadir, @audit_filter_log_name)) USING utf8mb4) AS JSON);
+--enable_query_log
+SELECT JSON_LENGTH(@content) AS events, JSON_EXTRACT(@content, '$[0].connection_data.db') AS connection_db, JSON_EXTRACT(@content, '$[1].table_access_data.db') AS table_db;
+
+--echo #
+--echo # The length field of a name has the length of its value, 7 for this
+--echo # database: one connect and one read event
+SELECT audit_log_filter_set_filter('log_length', '{"filter": {"class": [{"name": "table_access", "event": {"name": "read", "log": {"field": {"name": "table_database.length", "value": "7"}}}}, {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "database.length", "value": "7"}}}}]}}');
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'log_length');
+--eval $written_before
+--connect (lctn_con, localhost, lctn_user,, BİLLİNG)
+SELECT * FROM `BİLLİNG`.accounts;
+SELECT * FROM `DBİ`.`TİT`;
+--connection default
+--disconnect lctn_con
+--eval $written_after
+
+--echo #
+--echo # Blocking by the database name of a table
+SELECT audit_log_filter_set_filter('abort_billing', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "abort": {"field": {"name": "table_database.str", "value": "billing"}}}}}}');
+SELECT audit_log_filter_set_user('lctn_user@localhost', 'abort_billing');
+--connect (lctn_con, localhost, lctn_user,, billing)
+--error ER_AUDIT_API_ABORT
+SELECT * FROM billing.accounts;
+--error ER_AUDIT_API_ABORT
+SELECT * FROM `BİLLİNG`.accounts;
+--error ER_AUDIT_API_ABORT
+SELECT * FROM `bİllİng`.accounts;
+USE `BİLLİNG`;
+--error ER_AUDIT_API_ABORT
+SELECT * FROM accounts;
+SELECT * FROM dbi.tit;
+--connection default
+--disconnect lctn_con
+
+--echo #
+--echo # Cleanup
+SELECT audit_log_filter_remove_user('lctn_user@localhost');
+DROP USER lctn_user@localhost;
+DROP DATABASE billing;
+DROP DATABASE `DBİ`;
+
+--source audit_tables_cleanup.inc

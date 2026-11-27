@@ -17,7 +17,7 @@
 
 namespace audit_log_filter::event_field_action {
 
-EventActionType get_event_action_type(const char *event_tag_name) {
+EventActionType get_event_action_type(const std::string &event_tag_name) {
   static std::map<std::string, EventActionType> tag_to_type_map{
       {"log", EventActionType::Log},
       {"block", EventActionType::Block},

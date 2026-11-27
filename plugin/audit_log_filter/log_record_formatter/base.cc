@@ -15,6 +15,8 @@
 
 #include "plugin/audit_log_filter/log_record_formatter/base.h"
 
+#include "plugin/audit_log_filter/audit_record.h"
+
 #include "plugin/audit_log_filter/sys_vars.h"
 
 #include <boost/date_time/c_time.hpp>
@@ -146,6 +148,13 @@ std::string LogRecordFormatterBase::make_escaped_string(
   }
 
   return out;
+}
+
+std::string LogRecordFormatterBase::make_escaped_name(
+    const MYSQL_LEX_CSTRING *in) const noexcept {
+  const auto name = event_name_view(in);
+  const MYSQL_LEX_CSTRING wrapper{name.data(), name.size()};
+  return make_escaped_string(&wrapper);
 }
 
 std::string_view LogRecordFormatterBase::event_class_to_string(

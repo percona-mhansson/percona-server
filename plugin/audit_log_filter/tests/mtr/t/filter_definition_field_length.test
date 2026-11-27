@@ -1,0 +1,197 @@
+--echo #
+--echo # PS-12095: a string field of an event has the length the server reports
+--echo # for it, e.g. query.str with a NUL byte in a comment and variable_value.str
+--echo # of an integer variable
+--echo #
+
+--source audit_tables_init.inc
+
+CREATE USER nul_user@localhost;
+GRANT SELECT ON test.* TO nul_user@localhost;
+
+--let nul_sql = $MYSQLTEST_VARDIR/tmp/query_nul.sql
+--let plain_sql = $MYSQLTEST_VARDIR/tmp/query_plain.sql
+perl;
+  open my $f, '>:raw', $ENV{nul_sql} or die $!;
+  print $f "SELECT 1 /*\x00*/ AS nul_secret;\n";
+  close $f;
+  open $f, '>:raw', $ENV{plain_sql} or die $!;
+  print $f "SELECT 1 /**/ AS nul_secret;\n";
+  close $f;
+EOF
+
+--let $written_before = SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written'
+--let $written_after = SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written'
+
+--echo #
+--echo # Logging: the text after the NUL is a part of query.str, one query start
+--echo # event matches
+SELECT audit_log_filter_set_filter('nul_log', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "nul_secret"}}]}}}}}}');
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_log');
+--eval $written_before
+--exec $MYSQL --binary-mode --comments -u nul_user test < $nul_sql > /dev/null
+--eval $written_after
+
+--echo #
+--echo # Value comparison: the whole statement matches, the text before the NUL
+--echo # does not
+SELECT audit_log_filter_set_filter('nul_value', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"field": {"name": "query.str", "value": "SELECT 1 /*\\u0000*/ AS nul_secret"}}}}}}');
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_value');
+--eval $written_before
+--exec $MYSQL --binary-mode --comments -u nul_user test < $nul_sql > /dev/null
+--eval $written_after
+
+SELECT audit_log_filter_set_filter('nul_prefix', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"field": {"name": "query.str", "value": "SELECT 1 /*"}}}}}}');
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_prefix');
+--eval $written_before
+--exec $MYSQL --binary-mode --comments -u nul_user test < $nul_sql > /dev/null
+--eval $written_after
+
+--echo #
+--echo # string_find(): a NUL in the searched string is kept, only the
+--echo # statement with the NUL matches
+SELECT audit_log_filter_set_filter('nul_find', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "\\u0000*/ AS nul_secret"}}]}}}}}}');
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_find');
+--eval $written_before
+--exec $MYSQL --binary-mode --comments -u nul_user test < $plain_sql > /dev/null
+--eval $written_after
+--exec $MYSQL --binary-mode --comments -u nul_user test < $nul_sql > /dev/null
+--eval $written_after
+
+--echo #
+--echo # query_digest(): a NUL in a digest is kept, so only the exact digest
+--echo # matches
+SELECT audit_log_filter_set_filter('digest_exact', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "query_digest", "args": [{"string": {"string": "SELECT ? AS `nul_secret`"}}]}}}}}}');
+SELECT audit_log_filter_set_user('nul_user@localhost', 'digest_exact');
+--eval $written_before
+--exec $MYSQL --binary-mode --comments -u nul_user test < $plain_sql > /dev/null
+--eval $written_after
+
+SELECT audit_log_filter_set_filter('digest_nul', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "query_digest", "args": [{"string": {"string": "SELECT ? AS `nul_secret`\\u0000junk"}}]}}}}}}');
+SELECT audit_log_filter_set_user('nul_user@localhost', 'digest_nul');
+--eval $written_before
+--exec $MYSQL --binary-mode --comments -u nul_user test < $plain_sql > /dev/null
+--eval $written_after
+
+--echo #
+--echo # A value or a field name with a NUL is not the value or the name it
+--echo # starts with, so the condition does not match. A connect event has
+--echo # status 0 and connection_type 2 ("::socket"), and a query start event
+--echo # has the field query.str
+--let $i = 1
+while ($i <= 6)
+{
+  if ($i == 1)
+  {
+    --let $definition = {"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "status", "value": "0"}}}}}}
+  }
+  if ($i == 2)
+  {
+    --let $definition = {"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "status", "value": "0\\\\u0000x"}}}}}}
+  }
+  if ($i == 3)
+  {
+    --let $definition = {"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "connection_type", "value": "::socket"}}}}}}
+  }
+  if ($i == 4)
+  {
+    --let $definition = {"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "connection_type", "value": "::socket\\\\u0000x"}}}}}}
+  }
+  if ($i == 5)
+  {
+    --let $definition = {"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "nul_secret"}}]}}}}}}
+  }
+  if ($i == 6)
+  {
+    --let $definition = {"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str\\\\u0000x"}}, {"string": {"string": "nul_secret"}}]}}}}}}
+  }
+
+  eval SELECT audit_log_filter_set_filter('nul_name_$i', '$definition') AS result;
+  eval SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_name_$i');
+  --eval $written_before
+  --exec $MYSQL --binary-mode --comments -u nul_user test < $plain_sql > /dev/null
+  --eval $written_after
+  --inc $i
+}
+
+--echo #
+--echo # Blocking: the query start event is aborted
+SELECT audit_log_filter_set_filter('nul_block', '{"filter": {"class": {"name": "query", "event": {"name": "start", "abort": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "nul_secret"}}]}}}}}}');
+SELECT audit_log_filter_set_user('nul_user@localhost', 'nul_block');
+--replace_regex /at line [0-9]+/at line <n>/
+--error 1
+--exec $MYSQL --binary-mode --comments -u nul_user test < $nul_sql 2>&1
+
+--echo #
+--echo # Value of a global variable: variable_value.str is the value that is
+--echo # logged, for an integer, a real and a string variable
+SET @saved_net_retry_count = @@global.net_retry_count;
+SET @saved_long_query_time = @@global.long_query_time;
+SET @saved_init_replica = @@global.init_replica;
+SET GLOBAL net_retry_count = 4321;
+SET GLOBAL long_query_time = 75.5;
+SET GLOBAL init_replica = 'SET @var_value = 1';
+
+--let $i = 1
+while ($i <= 6)
+{
+  if ($i == 1)
+  {
+    --let $cond = "name": "variable_value.str", "value": "4321"
+  }
+  if ($i == 2)
+  {
+    --let $cond = "name": "variable_value.length", "value": "4"
+  }
+  if ($i == 3)
+  {
+    --let $cond = "name": "variable_value.str", "value": "432"
+  }
+  if ($i == 4)
+  {
+    --let $cond = "name": "variable_value.str", "value": "43210"
+  }
+  if ($i == 5)
+  {
+    --let $cond = "name": "variable_value.str", "value": "75.500000"
+  }
+  if ($i == 6)
+  {
+    --let $cond = "name": "variable_value.str", "value": "SET @var_value = 1"
+  }
+
+  eval SELECT audit_log_filter_set_filter('var_value_$i', '{"filter": {"class": {"name": "global_variable", "event": {"name": "get", "log": {"field": {$cond}}}}}}');
+  eval SELECT audit_log_filter_set_user('nul_user@localhost', 'var_value_$i');
+  --eval $written_before
+  --connect (var_con, localhost, nul_user,,test)
+  SELECT @@global.net_retry_count, @@global.long_query_time, @@global.init_replica;
+  --connection default
+  --disconnect var_con
+  --eval $written_after
+  --inc $i
+}
+
+SET GLOBAL net_retry_count = @saved_net_retry_count;
+SET GLOBAL long_query_time = @saved_long_query_time;
+SET GLOBAL init_replica = @saved_init_replica;
+
+--echo #
+--echo # A parse error reports the SQL command name "error" with length 5
+SELECT audit_log_filter_set_filter('parse_error', '{"filter":{"class":{"name":"general","event":{"name":"error","log":{"and":[{"field":{"name":"general_sql_command.str","value":"error"}},{"field":{"name":"general_sql_command.length","value":"5"}}]}}}}}') AS result;
+SELECT audit_log_filter_set_user('nul_user@localhost', 'parse_error') AS result;
+--eval $written_before
+--connect (error_con, localhost, nul_user,, test)
+--error ER_PARSE_ERROR
+SELEC 1;
+--connection default
+--disconnect error_con
+--eval $written_after
+
+--echo #
+--echo # Cleanup
+--remove_file $nul_sql
+--remove_file $plain_sql
+SELECT audit_log_filter_remove_user('nul_user@localhost');
+DROP USER nul_user@localhost;
+
+--source audit_tables_cleanup.inc

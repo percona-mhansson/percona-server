@@ -183,6 +183,21 @@ AuditRecordVariant get_audit_record(
 void update_connection_type_pseudo_to_numeric(std::string &type);
 
 /**
+ * @brief Get a name passed with an event, e.g. of a database, a table or
+ *        a user.
+ *
+ * A name has no NUL bytes, and the length the server passes with it may be
+ * greater than the length of the name: with lower_case_table_names != 0 it
+ * is the length a database name had before the conversion to lower case,
+ * which can make the name shorter. So the name ends at the first NUL byte
+ * within that length.
+ *
+ * @param str Name and its length as passed with the event, may be nullptr
+ * @return The name, which is valid as long as the event is
+ */
+std::string_view event_name_view(const MYSQL_LEX_CSTRING *str) noexcept;
+
+/**
  * @brief Get fields list from AuditRecordGeneral event record.
  *
  * @param record Audit event record

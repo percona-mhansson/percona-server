@@ -1,0 +1,195 @@
+#
+# A name in a filter definition is used whole: a name with a NUL byte is
+# not the valid name it starts with. The definition is rejected, unless
+# the name is one of a class, an event or a field in a condition, which
+# are not compared with a list of valid names: the definition is
+# accepted then and does not match the events the valid name matches
+#
+#
+# The definitions with valid names are accepted
+# 1: the name of a class
+SELECT audit_log_filter_set_filter('name1', '{"filter": {"class": {"name": "connection"}}}') AS result;
+result
+OK
+# 2: the name of a class in a list
+SELECT audit_log_filter_set_filter('name2', '{"filter": {"class": {"name": ["general", "connection"]}}}') AS result;
+result
+OK
+# 3: the name of an event
+SELECT audit_log_filter_set_filter('name3', '{"filter": {"class": {"name": "connection", "event": {"name": "connect"}}}}') AS result;
+result
+OK
+# 4: the name of an event in a list
+SELECT audit_log_filter_set_filter('name4', '{"filter": {"class": {"name": "connection", "event": {"name": ["disconnect", "connect"]}}}}') AS result;
+result
+OK
+# 5: the kind of a condition
+SELECT audit_log_filter_set_filter('name5', '{"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "status", "value": "0"}}}}}}') AS result;
+result
+OK
+# 6: the name of a field in a condition
+SELECT audit_log_filter_set_filter('name6', '{"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "status", "value": "0"}}}}}}') AS result;
+result
+OK
+# 7: the name of a function
+SELECT audit_log_filter_set_filter('name7', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}') AS result;
+result
+OK
+# 8: the type of a function argument
+SELECT audit_log_filter_set_filter('name8', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}') AS result;
+result
+OK
+# 9: the source of a function argument
+SELECT audit_log_filter_set_filter('name9', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}') AS result;
+result
+OK
+# 10: the kind of a print action
+SELECT audit_log_filter_set_filter('name10', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "print": {"field": {"name": "query.str", "print": false, "replace": {"function": {"name": "query_digest"}}}}}}}}') AS result;
+result
+OK
+# 11: the name of a replaced field
+SELECT audit_log_filter_set_filter('name11', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "print": {"field": {"name": "query.str", "print": false, "replace": {"function": {"name": "query_digest"}}}}}}}}') AS result;
+result
+OK
+# 12: the tag of query attributes
+SELECT audit_log_filter_set_filter('name12', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"query_attributes": {"tag": "query_attributes", "element": [{"name": "attr1"}]}}}}}}') AS result;
+result
+OK
+# 13: the name of a query attribute
+SELECT audit_log_filter_set_filter('name13', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"query_attributes": {"tag": "query_attributes", "element": [{"name": "attr1"}]}}}}}}') AS result;
+result
+OK
+# 14: the tag of service elements
+SELECT audit_log_filter_set_filter('name14', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics", "element": [{"name": "query_time", "type": "double"}]}}}}}}') AS result;
+result
+OK
+# 15: the name of a service element
+SELECT audit_log_filter_set_filter('name15', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics", "element": [{"name": "query_time", "type": "double"}]}}}}}}') AS result;
+result
+OK
+# 16: the type of a service element
+SELECT audit_log_filter_set_filter('name16', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics", "element": [{"name": "query_time", "type": "double"}]}}}}}}') AS result;
+result
+OK
+#
+# The same definitions with a NUL byte and a character after a name
+# 1: the name of a class
+SELECT audit_log_filter_set_filter('name_nul1', '{"filter": {"class": {"name": "connection\\u0000x"}}}') AS result;
+result
+OK
+# 2: the name of a class in a list
+SELECT audit_log_filter_set_filter('name_nul2', '{"filter": {"class": {"name": ["general", "connection\\u0000x"]}}}') AS result;
+result
+OK
+# 3: the name of an event
+SELECT audit_log_filter_set_filter('name_nul3', '{"filter": {"class": {"name": "connection", "event": {"name": "connect\\u0000x"}}}}') AS result;
+result
+OK
+# 4: the name of an event in a list
+SELECT audit_log_filter_set_filter('name_nul4', '{"filter": {"class": {"name": "connection", "event": {"name": ["disconnect", "connect\\u0000x"]}}}}') AS result;
+result
+OK
+# 5: the kind of a condition
+SELECT audit_log_filter_set_filter('name_nul5', '{"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field\\u0000x": {"name": "status", "value": "0"}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 6: the name of a field in a condition
+SELECT audit_log_filter_set_filter('name_nul6', '{"filter": {"class": {"name": "connection", "event": {"name": "connect", "log": {"field": {"name": "status\\u0000x", "value": "0"}}}}}}') AS result;
+result
+OK
+# 7: the name of a function
+SELECT audit_log_filter_set_filter('name_nul7', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find\\u0000x", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 8: the type of a function argument
+SELECT audit_log_filter_set_filter('name_nul8', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string\\u0000x": {"field": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 9: the source of a function argument
+SELECT audit_log_filter_set_filter('name_nul9', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field\\u0000x": "query.str"}}, {"string": {"string": "name_nul"}}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 10: the kind of a print action
+SELECT audit_log_filter_set_filter('name_nul10', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "print": {"field\\u0000x": {"name": "query.str", "print": false, "replace": {"function": {"name": "query_digest"}}}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 11: the name of a replaced field
+SELECT audit_log_filter_set_filter('name_nul11', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "print": {"field": {"name": "query.str\\u0000x", "print": false, "replace": {"function": {"name": "query_digest"}}}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 12: the tag of query attributes
+SELECT audit_log_filter_set_filter('name_nul12', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"query_attributes": {"tag": "query_attributes\\u0000x", "element": [{"name": "attr1"}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 13: the name of a query attribute
+SELECT audit_log_filter_set_filter('name_nul13', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"query_attributes": {"tag": "query_attributes", "element": [{"name": "attr1\\u0000x"}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 14: the tag of service elements
+SELECT audit_log_filter_set_filter('name_nul14', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics\\u0000x", "element": [{"name": "query_time", "type": "double"}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 15: the name of a service element
+SELECT audit_log_filter_set_filter('name_nul15', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics", "element": [{"name": "query_time\\u0000x", "type": "double"}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+# 16: the type of a service element
+SELECT audit_log_filter_set_filter('name_nul16', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"service": {"tag": "query_statistics", "element": [{"name": "query_time", "type": "double\\u0000x"}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+#
+# The error log has the whole name
+include/assert_grep.inc [The error log has the whole name of the function]
+#
+# The accepted definitions with a NUL byte in the name of a class, of an
+# event and of a field do not log the connect event which the
+# definitions with the valid names log
+CREATE USER name_user@localhost;
+SELECT audit_log_filter_set_user('name_user@localhost', 'name1') AS result;
+result
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written > 0 AS logged FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+logged
+1
+SELECT audit_log_filter_set_user('name_user@localhost', 'name3') AS result;
+result
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written > 0 AS logged FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+logged
+1
+SELECT audit_log_filter_set_user('name_user@localhost', 'name6') AS result;
+result
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written > 0 AS logged FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+logged
+1
+SELECT audit_log_filter_set_user('name_user@localhost', 'name_nul1') AS result;
+result
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written > 0 AS logged FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+logged
+0
+SELECT audit_log_filter_set_user('name_user@localhost', 'name_nul3') AS result;
+result
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written > 0 AS logged FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+logged
+0
+SELECT audit_log_filter_set_user('name_user@localhost', 'name_nul6') AS result;
+result
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT VARIABLE_VALUE - @written > 0 AS logged FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+logged
+0
+#
+# Cleanup
+SELECT audit_log_filter_remove_user('name_user@localhost');
+audit_log_filter_remove_user('name_user@localhost')
+OK
+DROP USER name_user@localhost;

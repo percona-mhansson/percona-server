@@ -4843,7 +4843,7 @@ static void init_sql_statement_names() {
   assert(strcmp(sql_statement_names[(uint)SQLCOM_SELECT].str, "select") == 0);
   assert(strcmp(sql_statement_names[(uint)SQLCOM_SIGNAL].str, "signal") == 0);
 
-  sql_statement_names[(uint)SQLCOM_END].str = "error";
+  sql_statement_names[(uint)SQLCOM_END] = {STRING_WITH_LEN("error")};
 }
 
 #ifdef HAVE_PSI_STATEMENT_INTERFACE

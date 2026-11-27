@@ -30,9 +30,49 @@
 #include "plugin/audit_log_filter/event_field_condition/variable.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
 
 namespace audit_log_filter {
-namespace {}  // namespace
+namespace {
+
+std::string_view json_string_view(const rapidjson::Value &json) noexcept {
+  return {json.GetString(), json.GetStringLength()};
+}
+
+/*
+ * A name in a filter definition, e.g. of a class, an event, a field or a
+ * function. The whole string is used: a name with a NUL byte is not cut at it,
+ * so it is not equal to the valid name it starts with.
+ */
+std::string json_name(const rapidjson::Value &json) {
+  return std::string{json_string_view(json)};
+}
+
+bool has_nul_byte(std::string_view text) noexcept {
+  return text.find('\0') != std::string_view::npos;
+}
+
+/*
+ * A string of a filter definition as shown in an error message. The message
+ * is passed on as a C string, so a NUL byte is written as \u0000.
+ */
+std::string make_diagnostic_text(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+
+  for (const char c : text) {
+    if (c == '\0') {
+      out.append("\\u0000");
+    } else {
+      out.push_back(c);
+    }
+  }
+
+  return out;
+}
+
+}  // namespace
 
 bool AuditRuleParser::parse(const char *rule_str,
                             AuditRule *audit_rule) noexcept {
@@ -215,7 +255,7 @@ bool AuditRuleParser::parse_event_class_obj_json(
   }
 
   if (event_class_json["name"].IsString()) {
-    const std::string event_class_name = event_class_json["name"].GetString();
+    const std::string event_class_name = json_name(event_class_json["name"]);
 
     if (event_class_json.HasMember("event")) {
       if (replace_field != nullptr) {
@@ -269,7 +309,7 @@ bool AuditRuleParser::parse_event_class_obj_json(
         return false;
       }
 
-      const std::string event_class_name = it->GetString();
+      const std::string event_class_name = json_name(*it);
       audit_rule->add_action_for_event(log_action, event_class_name);
 
       if (replace_field != nullptr) {
@@ -353,7 +393,7 @@ bool AuditRuleParser::parse_event_subclass_obj_json(
   std::vector<std::string> subclass_names;
 
   if (event_subclass_json["name"].IsString()) {
-    subclass_names.emplace_back(event_subclass_json["name"].GetString());
+    subclass_names.emplace_back(json_name(event_subclass_json["name"]));
   } else if (event_subclass_json["name"].IsArray()) {
     for (auto it = event_subclass_json["name"].Begin();
          it != event_subclass_json["name"].End(); ++it) {
@@ -365,7 +405,7 @@ bool AuditRuleParser::parse_event_subclass_obj_json(
         return false;
       }
 
-      subclass_names.emplace_back(it->GetString());
+      subclass_names.emplace_back(json_name(*it));
     }
   } else {
     LogPluginErrMsg(ERROR_LEVEL, ER_LOG_PRINTF_MSG,
@@ -412,15 +452,16 @@ bool AuditRuleParser::parse_event_subclass_obj_json(
     // "print" tag
     for (auto it = print_json.MemberBegin(); it != print_json.MemberEnd();
          ++it) {
+      const std::string action_name = json_name(it->name);
       const auto action_type =
-          event_field_action::get_event_action_type(it->name.GetString());
+          event_field_action::get_event_action_type(action_name);
 
       if (action_type == EventActionType::Unknown) {
         LogPluginErrMsg(ERROR_LEVEL, ER_LOG_PRINTF_MSG,
                         "Wrong JSON filter '%s' format, "
                         "unknown tag '%s'",
                         audit_rule->get_rule_name().c_str(),
-                        it->name.GetString());
+                        make_diagnostic_text(action_name).c_str());
         return false;
       }
 
@@ -432,7 +473,7 @@ bool AuditRuleParser::parse_event_subclass_obj_json(
                         "Wrong JSON filter '%s' format, "
                         "bad format for '%s' action",
                         audit_rule->get_rule_name().c_str(),
-                        it->name.GetString());
+                        action_name.c_str());
         return false;
       }
 
@@ -521,7 +562,7 @@ EventFieldConditionType AuditRuleParser::get_condition_type(
     return EventFieldConditionType::Unknown;
   }
 
-  const std::string condition_name{condition->name.GetString()};
+  const std::string condition_name = json_name(condition->name);
 
   if (condition_name == "field") {
     return EventFieldConditionType::Field;
@@ -540,7 +581,8 @@ EventFieldConditionType AuditRuleParser::get_condition_type(
   LogPluginErrMsg(ERROR_LEVEL, ER_LOG_PRINTF_MSG,
                   "Wrong JSON filter '%s' format, "
                   "unknown 'log' condition name '%s'",
-                  audit_rule->get_rule_name().c_str(), condition_name.c_str());
+                  audit_rule->get_rule_name().c_str(),
+                  make_diagnostic_text(condition_name).c_str());
 
   return EventFieldConditionType::Unknown;
 }
@@ -586,8 +628,9 @@ std::shared_ptr<EventFieldConditionBase> AuditRuleParser::parse_condition_json(
         return nullptr;
       }
 
-      std::string field_name{condition_json["field"]["name"].GetString()};
-      std::string field_value{condition_json["field"]["value"].GetString()};
+      std::string field_name = json_name(condition_json["field"]["name"]);
+      std::string field_value{
+          json_string_view(condition_json["field"]["value"])};
 
       if (field_name == CONNECTION_TYPE_FIELD_NAME) {
         /*
@@ -790,8 +833,8 @@ std::shared_ptr<EventFieldConditionBase> AuditRuleParser::parse_condition_json(
       }
 
       return std::make_shared<EventFieldConditionVariable>(
-          condition_json["variable"]["name"].GetString(),
-          condition_json["variable"]["value"].GetString());
+          json_name(condition_json["variable"]["name"]),
+          std::string{json_string_view(condition_json["variable"]["value"])});
     }
     case EventFieldConditionType::Function: {
       /*
@@ -841,14 +884,15 @@ std::unique_ptr<EventFilterFunctionBase> AuditRuleParser::parse_function(
     return nullptr;
   }
 
-  const std::string func_name = function_json["name"].GetString();
+  const std::string func_name = json_name(function_json["name"]);
   const auto func_type = get_filter_function_type(func_name);
 
   if (func_type == EventFilterFunctionType::Unknown) {
     LogPluginErrMsg(ERROR_LEVEL, ER_LOG_PRINTF_MSG,
                     "Wrong JSON filter '%s' format, "
                     "unknown function name '%s'",
-                    audit_rule->get_rule_name().c_str(), func_name.c_str());
+                    audit_rule->get_rule_name().c_str(),
+                    make_diagnostic_text(func_name).c_str());
     return nullptr;
   }
 
@@ -912,8 +956,8 @@ bool AuditRuleParser::parse_function_args_json(
       return false;
     }
 
-    const std::string arg_type_name = arg_json->name.GetString();
-    const std::string arg_source_name = arg_value_json->name.GetString();
+    const std::string arg_type_name = json_name(arg_json->name);
+    const std::string arg_source_name = json_name(arg_value_json->name);
 
     const auto arg_type = get_filter_function_arg_type(arg_type_name);
     const auto arg_source_type =
@@ -929,8 +973,8 @@ bool AuditRuleParser::parse_function_args_json(
       return false;
     }
 
-    args.push_back(
-        {arg_type, arg_source_type, arg_value_json->value.GetString()});
+    args.push_back({arg_type, arg_source_type,
+                    std::string{json_string_view(arg_value_json->value)}});
   }
 
   return true;
@@ -1001,13 +1045,13 @@ std::shared_ptr<EventFieldActionBase> AuditRuleParser::parse_action_json(
         return nullptr;
       }
 
-      std::string replaced_field_name = field_json["name"].GetString();
+      std::string replaced_field_name = json_name(field_json["name"]);
 
       if (!EventFieldActionReplaceField::validate_field_name(
               replaced_field_name)) {
         LogPluginErrMsg(ERROR_LEVEL, ER_LOG_PRINTF_MSG,
                         "Event field '%s' cannot be replaced",
-                        replaced_field_name.c_str());
+                        make_diagnostic_text(replaced_field_name).c_str());
         return nullptr;
       }
 
@@ -1059,7 +1103,7 @@ std::shared_ptr<EventFieldActionBase> AuditRuleParser::parse_action_json(
         // This is a filter defined within temporary replacement rule,
         // here "ref" points to original rule making it effective again.
         return std::make_shared<EventFieldActionReplaceFilter>(
-            action_json["filter"]["ref"].GetString());
+            json_name(action_json["filter"]["ref"]));
       }
 
       if (action_json["filter"].MemberCount() != 2 ||
@@ -1116,9 +1160,10 @@ std::shared_ptr<EventFieldActionBase> AuditRuleParser::parse_action_json(
         return nullptr;
       }
 
-      std::string tag_name = query_attrs_json["tag"].GetString();
+      std::string tag_name = json_name(query_attrs_json["tag"]);
 
-      if (tag_name.empty()) {
+      // The tag is written to the log as the name of an element
+      if (tag_name.empty() || has_nul_byte(tag_name)) {
         return nullptr;
       }
 
@@ -1136,7 +1181,12 @@ std::shared_ptr<EventFieldActionBase> AuditRuleParser::parse_action_json(
           return nullptr;
         }
 
-        attrs_list.push_back(attr_info["name"].GetString());
+        // The name of a query attribute is compared as a C string
+        if (has_nul_byte(json_string_view(attr_info["name"]))) {
+          return nullptr;
+        }
+
+        attrs_list.push_back(json_name(attr_info["name"]));
       }
 
       if (attrs_list.empty()) {
@@ -1176,9 +1226,11 @@ std::shared_ptr<EventFieldActionBase> AuditRuleParser::parse_action_json(
         return nullptr;
       }
 
-      std::string tag_name = service_json["tag"].GetString();
+      std::string tag_name = json_name(service_json["tag"]);
 
-      if (tag_name.empty() || service_json["element"].Empty()) {
+      // The tag is written to the log as the name of an element
+      if (tag_name.empty() || has_nul_byte(tag_name) ||
+          service_json["element"].Empty()) {
         return nullptr;
       }
 
@@ -1201,10 +1253,10 @@ std::shared_ptr<EventFieldActionBase> AuditRuleParser::parse_action_json(
 
         auto element_type =
             EventFieldActionPrintServiceComp::string_to_element_type(
-                element_info["type"].GetString());
+                json_name(element_info["type"]));
         auto element_name =
             EventFieldActionPrintServiceComp::string_to_element_name(
-                element_info["name"].GetString());
+                json_name(element_info["name"]));
 
         if (element_type == ServiceCompElementType::Unknown ||
             element_name.empty()) {

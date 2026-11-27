@@ -72,19 +72,18 @@ AuditRecordString LogRecordFormatterOld::apply(
          << event_class_to_string(audit_record.event_class) << "\"\n"
          << "    CONNECTION_ID=\"" << audit_record.event->connection_id
          << "\"\n"
-         << "    HOST=\"" << make_escaped_string(&audit_record.event->host)
+         << "    HOST=\"" << make_escaped_name(&audit_record.event->host)
          << "\"\n"
-         << "    IP=\"" << make_escaped_string(&audit_record.event->ip)
-         << "\"\n"
-         << "    USER=\"" << make_escaped_string(&audit_record.event->user)
+         << "    IP=\"" << make_escaped_name(&audit_record.event->ip) << "\"\n"
+         << "    USER=\"" << make_escaped_name(&audit_record.event->user)
          << "\"\n"
          << "    OS_LOGIN=\""
-         << make_escaped_string(&audit_record.event->external_user) << "\"\n"
+         << make_escaped_name(&audit_record.event->external_user) << "\"\n"
          << "    PRIV_USER=\""
-         << make_escaped_string(&audit_record.event->priv_user) << "\"\n"
+         << make_escaped_name(&audit_record.event->priv_user) << "\"\n"
          << "    PROXY_USER=\""
-         << make_escaped_string(&audit_record.event->proxy_user) << "\"\n"
-         << "    DB=\"" << make_escaped_string(&audit_record.event->database)
+         << make_escaped_name(&audit_record.event->proxy_user) << "\"\n"
+         << "    DB=\"" << make_escaped_name(&audit_record.event->database)
          << "\"\n"
          << "    STATUS=\"" << audit_record.event->status << "\"\n"
          << "    CONNECTION_TYPE=\""
@@ -116,9 +115,9 @@ AuditRecordString LogRecordFormatterOld::apply(
                  : make_escaped_string(audit_record.extended_info.digest))
          << "\"\n"
          << "    DB=\""
-         << make_escaped_string(&audit_record.event->table_database) << "\"\n"
-         << "    TABLE=\""
-         << make_escaped_string(&audit_record.event->table_name) << "\"/>\n";
+         << make_escaped_name(&audit_record.event->table_database) << "\"\n"
+         << "    TABLE=\"" << make_escaped_name(&audit_record.event->table_name)
+         << "\"/>\n";
 
   return result.str();
 }
@@ -140,7 +139,7 @@ AuditRecordString LogRecordFormatterOld::apply(
          << "    CONNECTION_ID=\"" << audit_record.event->connection_id
          << "\"\n"
          << "    VARIABLE_NAME=\""
-         << make_escaped_string(&audit_record.event->variable_name) << "\"\n"
+         << make_escaped_name(&audit_record.event->variable_name) << "\"\n"
          << "    VARIABLE_VALUE=\""
          << make_escaped_string(&audit_record.event->variable_value)
          << "\"/>\n";
@@ -257,10 +256,10 @@ AuditRecordString LogRecordFormatterOld::apply(
                  ? make_escaped_string(&audit_record.event->query)
                  : make_escaped_string(audit_record.extended_info.digest))
          << "\"\n"
-         << "    DB=\"" << make_escaped_string(&audit_record.event->database)
+         << "    DB=\"" << make_escaped_name(&audit_record.event->database)
          << "\"\n"
          << "    STORED_PROGRAM=\""
-         << make_escaped_string(&audit_record.event->name) << "\"/>\n";
+         << make_escaped_name(&audit_record.event->name) << "\"/>\n";
 
   return result.str();
 }
@@ -287,17 +286,17 @@ AuditRecordString LogRecordFormatterOld::apply(
                  : make_escaped_string(audit_record.extended_info.digest))
          << "\"\n"
          << "    STATUS=\"" << audit_record.event->status << "\"\n"
-         << "    USER=\"" << make_escaped_string(&audit_record.event->user)
+         << "    USER=\"" << make_escaped_name(&audit_record.event->user)
          << "\"\n"
-         << "    HOST=\"" << make_escaped_string(&audit_record.event->host)
+         << "    HOST=\"" << make_escaped_name(&audit_record.event->host)
          << "\"\n"
          << "    AUTH_PLUGIN=\""
-         << make_escaped_string(&audit_record.event->authentication_plugin)
+         << make_escaped_name(&audit_record.event->authentication_plugin)
          << "\"\n"
          << "    NEW_USER=\""
-         << make_escaped_string(&audit_record.event->new_user) << "\"\n"
+         << make_escaped_name(&audit_record.event->new_user) << "\"\n"
          << "    NEW_HOST=\""
-         << make_escaped_string(&audit_record.event->new_host) << "\"/>\n";
+         << make_escaped_name(&audit_record.event->new_host) << "\"/>\n";
 
   return result.str();
 }

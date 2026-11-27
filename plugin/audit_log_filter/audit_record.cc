@@ -16,7 +16,6 @@
 #include "plugin/audit_log_filter/audit_record.h"
 #include "plugin/audit_log_filter/audit_error_log.h"
 
-#include <cstring>
 #include <unordered_map>
 
 namespace audit_log_filter {
@@ -272,18 +271,39 @@ std::string_view event_subclass_to_string(
   return kNameUnknown;
 }
 
+// A text value, e.g. the query text or the value of a variable: use the
+// length, the value may contain NUL bytes and may have no terminator
 inline std::string lexcstring_to_string(const MYSQL_LEX_CSTRING *cstring) {
-  return cstring != nullptr && cstring->str != nullptr &&
-                 std::strlen(cstring->str) > 0
-             ? cstring->str
+  return cstring != nullptr && cstring->str != nullptr
+             ? std::string{cstring->str, cstring->length}
              : "";
+}
+
+// A name, e.g. of a database, a table or a user: it ends at the first NUL
+// byte within the reported length, see event_name_view()
+inline std::string lexcstring_name_to_string(const MYSQL_LEX_CSTRING *cstring) {
+  return std::string{event_name_view(cstring)};
 }
 
 inline std::string lexcstring_len_to_string(const MYSQL_LEX_CSTRING *cstring) {
   return cstring != nullptr ? std::to_string(cstring->length) : "0";
 }
 
+// The length of a name is the length of its value, not the reported one
+inline std::string lexcstring_name_len_to_string(
+    const MYSQL_LEX_CSTRING *cstring) {
+  return std::to_string(event_name_view(cstring).length());
+}
+
 }  // namespace
+
+std::string_view event_name_view(const MYSQL_LEX_CSTRING *str) noexcept {
+  if (str == nullptr || str->str == nullptr) {
+    return {};
+  }
+  const std::string_view name{str->str, str->length};
+  return name.substr(0, name.find('\0'));
+}
 
 AuditRecordVariant get_audit_record(mysql_event_class_t event_class,
                                     const void *event) {
@@ -518,20 +538,21 @@ AuditRecordFieldsList get_audit_record_fields(
   return {
       {"status", std::to_string(event->status)},
       {"connection_id", std::to_string(event->connection_id)},
-      {"user.str", lexcstring_to_string(&event->user)},
-      {"user.length", lexcstring_len_to_string(&event->user)},
-      {"priv_user.str", lexcstring_to_string(&event->priv_user)},
-      {"priv_user.length", lexcstring_len_to_string(&event->priv_user)},
-      {"external_user.str", lexcstring_to_string(&event->external_user)},
-      {"external_user.length", lexcstring_len_to_string(&event->external_user)},
-      {"proxy_user.str", lexcstring_to_string(&event->proxy_user)},
-      {"proxy_user.length", lexcstring_len_to_string(&event->proxy_user)},
-      {"host.str", lexcstring_to_string(&event->host)},
-      {"host.length", lexcstring_len_to_string(&event->host)},
-      {"ip.str", lexcstring_to_string(&event->ip)},
-      {"ip.length", lexcstring_len_to_string(&event->ip)},
-      {"database.str", lexcstring_to_string(&event->database)},
-      {"database.length", lexcstring_len_to_string(&event->database)},
+      {"user.str", lexcstring_name_to_string(&event->user)},
+      {"user.length", lexcstring_name_len_to_string(&event->user)},
+      {"priv_user.str", lexcstring_name_to_string(&event->priv_user)},
+      {"priv_user.length", lexcstring_name_len_to_string(&event->priv_user)},
+      {"external_user.str", lexcstring_name_to_string(&event->external_user)},
+      {"external_user.length",
+       lexcstring_name_len_to_string(&event->external_user)},
+      {"proxy_user.str", lexcstring_name_to_string(&event->proxy_user)},
+      {"proxy_user.length", lexcstring_name_len_to_string(&event->proxy_user)},
+      {"host.str", lexcstring_name_to_string(&event->host)},
+      {"host.length", lexcstring_name_len_to_string(&event->host)},
+      {"ip.str", lexcstring_name_to_string(&event->ip)},
+      {"ip.length", lexcstring_name_len_to_string(&event->ip)},
+      {"database.str", lexcstring_name_to_string(&event->database)},
+      {"database.length", lexcstring_name_len_to_string(&event->database)},
       {"connection_type", std::to_string(event->connection_type)},
   };
 }
@@ -544,11 +565,11 @@ AuditRecordFieldsList get_audit_record_fields(
       {"sql_command_id", std::to_string(event->sql_command_id)},
       {"query.str", lexcstring_to_string(&event->query)},
       {"query.length", lexcstring_len_to_string(&event->query)},
-      {"table_database.str", lexcstring_to_string(&event->table_database)},
+      {"table_database.str", lexcstring_name_to_string(&event->table_database)},
       {"table_database.length",
-       lexcstring_len_to_string(&event->table_database)},
-      {"table_name.str", lexcstring_to_string(&event->table_name)},
-      {"table_name.length", lexcstring_len_to_string(&event->table_name)},
+       lexcstring_name_len_to_string(&event->table_database)},
+      {"table_name.str", lexcstring_name_to_string(&event->table_name)},
+      {"table_name.length", lexcstring_name_len_to_string(&event->table_name)},
   };
 }
 
@@ -558,8 +579,9 @@ AuditRecordFieldsList get_audit_record_fields(
   return {
       {"connection_id", std::to_string(event->connection_id)},
       {"sql_command_id", std::to_string(event->sql_command_id)},
-      {"variable_name.str", lexcstring_to_string(&event->variable_name)},
-      {"variable_name.length", lexcstring_len_to_string(&event->variable_name)},
+      {"variable_name.str", lexcstring_name_to_string(&event->variable_name)},
+      {"variable_name.length",
+       lexcstring_name_len_to_string(&event->variable_name)},
       {"variable_value.str", lexcstring_to_string(&event->variable_value)},
       {"variable_value.length",
        lexcstring_len_to_string(&event->variable_value)},
@@ -609,10 +631,10 @@ AuditRecordFieldsList get_audit_record_fields(
       {"sql_command_id", std::to_string(event->sql_command_id)},
       {"query.str", lexcstring_to_string(&event->query)},
       {"query.length", lexcstring_len_to_string(&event->query)},
-      {"database.str", lexcstring_to_string(&event->database)},
-      {"database.length", lexcstring_len_to_string(&event->database)},
-      {"name.str", lexcstring_to_string(&event->name)},
-      {"name.length", lexcstring_len_to_string(&event->name)},
+      {"database.str", lexcstring_name_to_string(&event->database)},
+      {"database.length", lexcstring_name_len_to_string(&event->database)},
+      {"name.str", lexcstring_name_to_string(&event->name)},
+      {"name.length", lexcstring_name_len_to_string(&event->name)},
   };
 }
 
@@ -625,18 +647,18 @@ AuditRecordFieldsList get_audit_record_fields(
       {"sql_command_id", std::to_string(event->sql_command_id)},
       {"query.str", lexcstring_to_string(&event->query)},
       {"query.length", lexcstring_len_to_string(&event->query)},
-      {"user.str", lexcstring_to_string(&event->user)},
-      {"user.length", lexcstring_len_to_string(&event->user)},
-      {"host.str", lexcstring_to_string(&event->host)},
-      {"host.length", lexcstring_len_to_string(&event->host)},
+      {"user.str", lexcstring_name_to_string(&event->user)},
+      {"user.length", lexcstring_name_len_to_string(&event->user)},
+      {"host.str", lexcstring_name_to_string(&event->host)},
+      {"host.length", lexcstring_name_len_to_string(&event->host)},
       {"authentication_plugin.str",
-       lexcstring_to_string(&event->authentication_plugin)},
+       lexcstring_name_to_string(&event->authentication_plugin)},
       {"authentication_plugin.length",
-       lexcstring_len_to_string(&event->authentication_plugin)},
-      {"new_user.str", lexcstring_to_string(&event->new_user)},
-      {"new_user.length", lexcstring_len_to_string(&event->new_user)},
-      {"new_host.str", lexcstring_to_string(&event->new_host)},
-      {"new_host.length", lexcstring_len_to_string(&event->new_host)},
+       lexcstring_name_len_to_string(&event->authentication_plugin)},
+      {"new_user.str", lexcstring_name_to_string(&event->new_user)},
+      {"new_user.length", lexcstring_name_len_to_string(&event->new_user)},
+      {"new_host.str", lexcstring_name_to_string(&event->new_host)},
+      {"new_host.length", lexcstring_name_len_to_string(&event->new_host)},
       {"is_role", std::to_string(event->is_role)},
   };
 }

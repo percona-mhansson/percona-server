@@ -1,0 +1,96 @@
+#
+# PS-12095: a filter definition with a NUL in the name of a function, in
+# the source of a function argument or in a tag was accepted before and
+# is rejected now. A definition of this kind which is stored already is
+# not loaded, and no event is logged for an account which uses it
+#
+CREATE USER stored_user@localhost;
+CREATE USER valid_user@localhost;
+SELECT audit_log_filter_set_filter('log_query', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": true}}}}');
+audit_log_filter_set_filter('log_query', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": true}}}}')
+OK
+SELECT audit_log_filter_set_user('valid_user@localhost', 'log_query');
+audit_log_filter_set_user('valid_user@localhost', 'log_query')
+OK
+#
+# The definitions are not accepted
+SELECT audit_log_filter_set_filter('stored_function_name', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find\\u0000x", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "stored"}}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+SELECT audit_log_filter_set_filter('stored_argument_source', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field\\u0000x": "query.str"}}, {"string": {"string": "stored"}}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+SELECT audit_log_filter_set_filter('stored_tag', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"query_attributes": {"tag": "query_attributes\\u0000x", "element": [{"name": "attr1"}]}}}}}}') AS result;
+result
+ERROR: Incorrect rule definition
+#
+# Store them the way a version which accepted them did, one of them
+# for an account
+INSERT INTO mysql.audit_log_filter (name, filter) VALUES ('stored_function_name', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find\\u0000x", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "stored"}}]}}}}}}');
+INSERT INTO mysql.audit_log_filter (name, filter) VALUES ('stored_argument_source', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field\\u0000x": "query.str"}}, {"string": {"string": "stored"}}]}}}}}}');
+INSERT INTO mysql.audit_log_filter (name, filter) VALUES ('stored_tag', '{"filter": {"class": {"name": "general", "event": {"name": "status", "print": {"query_attributes": {"tag": "query_attributes\\u0000x", "element": [{"name": "attr1"}]}}}}}}');
+INSERT INTO mysql.audit_log_user (username, userhost, filtername) VALUES ('stored_user', 'localhost', 'stored_function_name');
+#
+# A definition with a NUL in a string can be found before an upgrade
+SELECT name FROM mysql.audit_log_filter WHERE CAST(filter AS CHAR) LIKE '%\\\\u0000%' ORDER BY name;
+name
+stored_argument_source
+stored_function_name
+stored_tag
+#
+# These definitions are not loaded at the server start. No event is
+# logged for the account which uses one of them, the valid filter of
+# the other account is loaded
+# restart
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT 'stored' AS not_logged;
+not_logged
+stored
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT 'stored' AS logged;
+logged
+stored
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+#
+# The error log names each definition which is not valid, at the server
+# start and when audit_log_filter_flush() is run
+SELECT audit_log_filter_flush() AS result;
+result
+OK
+include/assert_grep.inc [The error log names stored_function_name]
+include/assert_grep.inc [The error log names stored_argument_source]
+include/assert_grep.inc [The error log names stored_tag]
+#
+# The account is audited again with a valid definition
+SELECT audit_log_filter_remove_user('stored_user@localhost');
+audit_log_filter_remove_user('stored_user@localhost')
+OK
+DELETE FROM mysql.audit_log_filter WHERE name LIKE 'stored\_%';
+SELECT audit_log_filter_set_filter('fixed_function_name', '{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "string_find", "args": [{"string": {"field": "query.str"}}, {"string": {"string": "stored"}}]}}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('stored_user@localhost', 'fixed_function_name');
+audit_log_filter_set_user('stored_user@localhost', 'fixed_function_name')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+SELECT 'stored' AS logged;
+logged
+stored
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+#
+# Cleanup
+SELECT audit_log_filter_remove_user('stored_user@localhost');
+audit_log_filter_remove_user('stored_user@localhost')
+OK
+SELECT audit_log_filter_remove_user('valid_user@localhost');
+audit_log_filter_remove_user('valid_user@localhost')
+OK
+DROP USER stored_user@localhost;
+DROP USER valid_user@localhost;

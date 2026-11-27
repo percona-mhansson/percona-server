@@ -22,7 +22,23 @@
 #include <mysql/components/services/mysql_string.h>
 #include <mysql/components/services/mysql_thd_attributes.h>
 
+#include <string_view>
+
 namespace audit_log_filter::event_filter_function {
+
+namespace {
+
+using namespace std::string_view_literals;
+
+constexpr std::string_view digest_text_or_empty(std::string_view text) {
+  // compute_digest_text() returns a single NUL when no digest is available.
+  return text == "\0"sv ? std::string_view{} : text;
+}
+
+static_assert(digest_text_or_empty("\0"sv).empty());
+static_assert(digest_text_or_empty("a\0b"sv) == "a\0b"sv);
+
+}  // namespace
 
 EventFilterFunction<EventFilterFunctionType::QueryDigest>::EventFilterFunction(
     FunctionArgsList args)
@@ -47,18 +63,14 @@ bool EventFilterFunctionQueryDigest::validate_args(
 std::string EventFilterFunctionQueryDigest::get_query_digest() const noexcept {
   auto *comp_registry_srv = SysVars::get_comp_registry_srv();
 
-  my_service<SERVICE_TYPE(mysql_charset)> charset_srv("mysql_charset",
-                                                      comp_registry_srv);
   my_service<SERVICE_TYPE(mysql_string_factory)> string_factory_srv(
       "mysql_string_factory", comp_registry_srv);
-  my_service<SERVICE_TYPE(mysql_string_charset_converter)> string_converter_srv(
-      "mysql_string_charset_converter", comp_registry_srv);
+  my_service<SERVICE_TYPE(mysql_string_get_data_in_charset)> string_data_srv(
+      "mysql_string_get_data_in_charset", comp_registry_srv);
   my_service<SERVICE_TYPE(mysql_current_thread_reader)> current_thd_srv(
       "mysql_current_thread_reader", comp_registry_srv);
   my_service<SERVICE_TYPE(mysql_thd_attributes)> thd_attrs_srv(
       "mysql_thd_attributes", comp_registry_srv);
-
-  CHARSET_INFO_h utf8 = charset_srv->get_utf8mb4();
 
   my_h_string digest;
   string_factory_srv->create(&digest);
@@ -66,14 +78,24 @@ std::string EventFilterFunctionQueryDigest::get_query_digest() const noexcept {
   MYSQL_THD thd;
   current_thd_srv->get(&thd);
 
-  char buff_digest[1024];
   std::string result;
 
   if (!thd_attrs_srv->get(thd, "query_digest",
                           reinterpret_cast<void *>(&digest))) {
-    string_converter_srv->convert_to_buffer(digest, buff_digest,
-                                            sizeof(buff_digest), utf8);
-    result.append(buff_digest);
+    /*
+     * The digest text has no fixed maximum length, so it is not converted
+     * into a buffer of a fixed size, which would cut it. It is UTF-8 (utf8mb3)
+     * already and needs no conversion.
+     */
+    const char *digest_buffer = nullptr;
+    size_t digest_length = 0;
+    CHARSET_INFO_h digest_charset = nullptr;
+
+    if (!string_data_srv->get_data(digest, &digest_buffer, &digest_length,
+                                   &digest_charset) &&
+        digest_buffer != nullptr) {
+      result = digest_text_or_empty({digest_buffer, digest_length});
+    }
   }
 
   string_factory_srv->destroy(digest);

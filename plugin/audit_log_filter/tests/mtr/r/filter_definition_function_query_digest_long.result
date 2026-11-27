@@ -1,0 +1,68 @@
+#
+# query_digest() uses the whole digest text of a statement, also when the
+# text is longer than 1023 bytes
+#
+CREATE TABLE t1 (a INT);
+INSERT INTO t1 VALUES (1);
+CREATE USER digest_user@localhost;
+GRANT SELECT ON test.t1 TO digest_user@localhost;
+#
+# Two statements whose digest texts differ only after byte 1023
+SELECT LENGTH(@digest_desc) AS digest_length, RIGHT(@digest_desc, 43) AS digest_end;
+digest_length	digest_end
+1248	D `a` IS NOT NULL ORDER BY `a` DESC LIMIT ?
+SELECT LEFT(@digest_desc, 1023) = LEFT(@digest_asc, 1023) AS same_start, @digest_desc = @digest_asc AS same_digest;
+same_start	same_digest
+1	0
+#
+# A condition with the whole digest text matches its statement only
+SELECT audit_log_filter_set_filter('digest_whole', CONCAT('{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "query_digest", "args": [{"string": {"string": ', JSON_QUOTE(@digest_desc), '}}]}}}}}}')) AS result;
+result
+OK
+SELECT audit_log_filter_set_user('digest_user@localhost', 'digest_whole');
+audit_log_filter_set_user('digest_user@localhost', 'digest_whole')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+a
+1
+a
+1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+1
+#
+# A condition with the first 1023 bytes of the digest text does not match
+SELECT audit_log_filter_set_filter('digest_start', CONCAT('{"filter": {"class": {"name": "query", "event": {"name": "start", "log": {"function": {"name": "query_digest", "args": [{"string": {"string": ', JSON_QUOTE(LEFT(@digest_desc, 1023)), '}}]}}}}}}')) AS result;
+result
+OK
+SELECT audit_log_filter_set_user('digest_user@localhost', 'digest_start');
+audit_log_filter_set_user('digest_user@localhost', 'digest_start')
+OK
+SELECT VARIABLE_VALUE INTO @written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+a
+1
+a
+1
+SELECT VARIABLE_VALUE - @written AS written FROM performance_schema.global_status WHERE VARIABLE_NAME = 'Audit_log_filter_events_written';
+written
+0
+#
+# The statement text is replaced with the whole digest text
+SELECT audit_log_filter_set_filter('digest_replace', '{"filter": {"class": {"name": "table_access", "event": {"name": "read", "print": {"field": {"name": "query.str", "print": false, "replace": {"function": {"name": "query_digest"}}}}}}}}') AS result;
+result
+OK
+SELECT audit_log_filter_set_user('digest_user@localhost', 'digest_replace');
+audit_log_filter_set_user('digest_user@localhost', 'digest_replace')
+OK
+a
+1
+SELECT JSON_LENGTH(@content) AS events, JSON_SEARCH(@content, 'one', @digest_desc) IS NOT NULL AS has_whole_digest;
+events	has_whole_digest
+1	1
+#
+# Cleanup
+SELECT audit_log_filter_remove_user('digest_user@localhost');
+audit_log_filter_remove_user('digest_user@localhost')
+OK
+DROP USER digest_user@localhost;
+DROP TABLE t1;

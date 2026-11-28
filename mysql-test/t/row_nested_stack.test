@@ -1,0 +1,73 @@
+# Bug#39925442 Guard nested ROW field resolution
+#
+# These cases run the server out of stack on purpose and expect
+# ER_STACK_OVERRUN_NEED_MORE. check_stack_overrun() does nothing in ASAN
+# builds (see sql/check_stack.cc), so there the statements overflow the
+# thread stack instead. Kept apart from main.row so that main.row still
+# runs under ASAN.
+--source include/not_asan.inc
+
+--echo #
+--echo # Bug#39925442 Guard nested ROW field resolution
+--echo #
+
+# Nested rows ROW(1, ROW(1, ... ROW(1, 1) ...)) are built with REPEAT().
+# Expected error text contains stack sizes, so the result log is disabled
+# around statements that may fail with a stack overrun.
+
+--echo #
+--echo # 1. Item_row::fix_fields() checks the stack (upstream fix).
+--echo #    Without the check this returns ER_OPERAND_COLUMNS.
+--echo #
+SET @nested_row = CONCAT(REPEAT('ROW(1, ', 5000), '1', REPEAT(')', 5000));
+SET @query = CONCAT('SELECT 1 FROM DUAL WHERE ', @nested_row, ' IS NULL');
+--disable_result_log
+--error ER_STACK_OVERRUN_NEED_MORE
+PREPARE stmt FROM @query;
+--enable_result_log
+
+--echo #
+--echo # 2. cmp_item_row::allocate_template_comparators() checks the stack.
+--echo #    IN with a column on the left side builds the row comparator
+--echo #    directly. Without the check the server crashes.
+--echo #
+CREATE TABLE t1 (a INT);
+INSERT INTO t1 VALUES (1), (2);
+SET @nested_row = CONCAT(REPEAT('ROW(1, ', 2000), '1', REPEAT(')', 2000));
+SET @nested_column = CONCAT(REPEAT('ROW(1, ', 2000), 'a', REPEAT(')', 2000));
+SET @query = CONCAT('SELECT ', @nested_column, ' IN (', @nested_row, ', ',
+                    @nested_column, ') FROM t1');
+--disable_result_log
+--error 0, ER_STACK_OVERRUN_NEED_MORE
+PREPARE stmt FROM @query;
+--enable_result_log
+DROP TABLE t1;
+
+--echo #
+--echo # 3. cmp_item::new_comparator() returns nullptr when a nested
+--echo #    cmp_item_row could not be built. No test: case 4 already stops
+--echo #    the statement, so the outcome is the same without this change.
+--echo #
+
+--echo #
+--echo # 4. Item_func_in::resolve_type() stops when the row comparator could
+--echo #    not be built. A constant IN list is then sorted with comparators
+--echo #    copied from it. Without the check the server crashes.
+--echo #
+SET @query = CONCAT('SELECT ', @nested_row, ' IN (', @nested_row, ', ',
+                    @nested_row, ')');
+--disable_result_log
+--error 0, ER_STACK_OVERRUN_NEED_MORE
+PREPARE stmt FROM @query;
+--enable_result_log
+
+SET @r = concat(repeat('ROW(1, ', 2000), '1', repeat(')', 2000));
+SET @q = concat('SELECT ', @r, ' = ', @r);
+--disable_result_log
+--error 0, ER_STACK_OVERRUN_NEED_MORE
+PREPARE stmt FROM @q;
+--enable_result_log
+
+--echo # The server is still usable.
+SELECT 1;
+SET @nested_row = NULL, @nested_column = NULL, @query = NULL;

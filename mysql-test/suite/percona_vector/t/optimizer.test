@@ -122,6 +122,33 @@ INSERT INTO t3 VALUES ( 9, to_vector('[2, 2, 2]') );
 
 ANALYZE TABLE t3;
 
+CREATE TABLE t4 ( id BIGINT UNSIGNED PRIMARY KEY );
+INSERT INTO t4 SELECT * FROM (WITH RECURSIVE cte1 AS (SELECT 1 AS id
+                                                      UNION
+                                                      SELECT id + 1 FROM cte1 WHERE id < 16)
+                              SELECT * FROM cte1) cte11;
+
+ANALYZE TABLE t4;
+
+# The query vector is chosen so that no two rows in t2 are at the same
+# distance from it. Ties would make the result order depend on the
+# order in which the HNSW search visits the rows, which is not
+# deterministic, even when the plan stays the same. Joins are
+# especially prone to this.
+--replace_regex /cost=[0-9\.e+-]+/cost=X/ /rows=[0-9\.e+-]+/rows=X/
+EXPLAIN FORMAT=TREE
+SELECT * FROM t2 JOIN t4 USING(id) ORDER BY distance(to_vector('[1.1,2,3]'), v, 'euclidean') limit 8;
+SELECT * FROM t2 JOIN t4 USING(id) ORDER BY distance(to_vector('[1.1,2,3]'), v, 'euclidean') limit 8;
+
+--replace_regex /cost=[0-9\.e+-]+/cost=X/ /rows=[0-9\.e+-]+/rows=X/
+EXPLAIN FORMAT=TREE
+SELECT * FROM (
+  SELECT * FROM t2 JOIN t4 USING(id) ORDER BY distance(to_vector('[1.1,2,3]'), v, 'euclidean') limit 8
+) a;
+SELECT * FROM (
+  SELECT * FROM t2 JOIN t4 USING(id) ORDER BY distance(to_vector('[1.1,2,3]'), v, 'euclidean') limit 8
+) a;
+
 --replace_regex /cost=[0-9\.e+-]+/cost=X/ /rows=[0-9\.e+-]+/rows=X/
 EXPLAIN FORMAT=TREE
 SELECT id, t2.v v
@@ -171,6 +198,7 @@ EXPLAIN FORMAT=TREE
 SELECT id FROM t1 ORDER BY distance(to_vector('[0, 0, 0]'), v ,'EUCLIDEAN') LIMIT 2;
 SELECT id FROM t1 ORDER BY distance(to_vector('[0, 0, 0]'), v ,'EUCLIDEAN') LIMIT 2;
 
+EXPLAIN FORMAT=TREE
 SELECT *
 FROM t1 JOIN t2 USING( id )
 WHERE distance(t1.v, to_vector('[0, 0, 0]'), 'EUCLIDEAN') <= 2.5 AND
@@ -275,21 +303,20 @@ CREATE TABLE x ( v VECTOR(42) NOT NULL, VECTOR KEY(v) USING hnsw);
 --error ER_NOT_SUPPORTED_YET
 CREATE TABLE x ( id INT PRIMARY KEY, v VECTOR(42) NOT NULL, VECTOR KEY(v) USING hnsw );
 
-CREATE TABLE t4 ( v VECTOR(42) );
+CREATE TABLE t5 ( v VECTOR(42) );
 --error ER_PARSE_ERROR
-CREATE VECTOR INDEX i ON t4(v);
-DROP TABLE t4;
+CREATE VECTOR INDEX i ON t5(v);
 
-CREATE TABLE t4 ( id BIGINT UNSIGNED PRIMARY KEY, v1 VECTOR(1000) NOT NULL, v2 VECTOR(2000) );
-ALTER TABLE t4 ADD VECTOR INDEX v1i ( v1 ) USING hnsw;
+CREATE TABLE t6 ( id BIGINT UNSIGNED PRIMARY KEY, v1 VECTOR(1000) NOT NULL, v2 VECTOR(2000) );
+ALTER TABLE t6 ADD VECTOR INDEX v1i ( v1 ) USING hnsw;
 --error ER_NOT_SUPPORTED_YET
-ALTER TABLE t4 ADD VECTOR INDEX v2i ( v2 ) USING hnsw;
+ALTER TABLE t6 ADD VECTOR INDEX v2i ( v2 ) USING hnsw;
 --error ER_NOT_SUPPORTED_YET
-CREATE VECTOR INDEX i ON t4(v) USING hnsw;
+CREATE VECTOR INDEX i ON t6(v) USING hnsw;
 
-SHOW CREATE TABLE t4;
-DROP INDEX v1i ON t4;
-SHOW CREATE TABLE t4;
+SHOW CREATE TABLE t6;
+DROP INDEX v1i ON t6;
+SHOW CREATE TABLE t6;
 
 SET SESSION optimizer_trace = 'enabled=on';
 --replace_regex /cost=[0-9\.e+-]+/cost=X/ /rows=[0-9\.e+-]+/rows=X/
@@ -298,7 +325,7 @@ SELECT JSON_EXTRACT(trace, '$**.potential_range_indexes') AS potential_range_ind
 FROM information_schema.optimizer_trace;
 SET SESSION optimizer_trace = 'enabled=off';
 
-DROP TABLE t1, t2, t3, t4;
+DROP TABLE t1, t2, t3, t4, t5, t6;
 
 CREATE TABLE `t1` (
   id bigint unsigned NOT NULL AUTO_INCREMENT,

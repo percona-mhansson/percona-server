@@ -1,5 +1,15 @@
 --source include/have_debug.inc
 --source include/have_perl_64bit_int.inc
+# The server starts in the last redo log file of the bootstrapped data
+# directory, which is smaller than the files of this test. Write enough redo
+# to leave that file before the checkpoint is frozen. Otherwise the frozen
+# checkpoint can stay in it, and the first restart then consumes all files
+# below the new checkpoint, including the one with marker a.
+--disable_query_log
+CREATE TABLE t0 (a INT PRIMARY KEY, b LONGBLOB) ENGINE=InnoDB;
+INSERT INTO t0 VALUES (1, REPEAT('-', 512*1024));
+DROP TABLE t0;
+--enable_query_log
 --source ../include/log_disable_page_cleaners.inc
 DO innodb_redo_log_consumer_register();
 SELECT @@global.innodb_redo_log_encrypt;

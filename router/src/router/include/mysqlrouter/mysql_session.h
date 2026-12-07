@@ -447,6 +447,8 @@ class ROUTER_LIB_EXPORT MySQLSession {
 
   virtual unsigned long server_version();
 
+  MYSQL *get_handle() noexcept { return connection_; }
+
  protected:
   std::unique_ptr<LoggingStrategy> logging_strategy_;
 

@@ -1,0 +1,37 @@
+--echo #
+--echo # Bug#39867741: heap-buffer-overflow in make_group_skip_scan_path
+--echo #
+--echo # A LIKE range on a NOT NULL CHAR key builds min/max buffers of exactly
+--echo # store_length bytes. When that key part is the infix of a group skip
+--echo # scan, QUICK_RANGE used to copy store_length + 1 bytes from them.
+--echo # CHAR(12) latin1 makes the LIKE buffer 24 bytes, a multiple of the
+--echo # MEM_ROOT alignment, so ASAN sees the read past the end.
+--echo #
+
+CREATE TABLE t1 (c0 INT, c1 CHAR(12) CHARACTER SET latin1 NOT NULL,
+                 PRIMARY KEY (c1), KEY i1 (c0));
+INSERT INTO t1
+  WITH RECURSIVE s(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM s WHERE n < 999)
+  SELECT n % 3, IF(n = 0, "", CONCAT("k", n)) FROM s;
+ANALYZE TABLE t1;
+
+--echo # The skip scan is costed, and the range built, even when not chosen.
+SELECT c0 FROM t1 WHERE c1 LIKE "" GROUP BY c0;
+
+--echo # Force the skip scan so it is also executed.
+EXPLAIN SELECT c0 FROM t1 FORCE INDEX (i1) WHERE c1 LIKE "" GROUP BY c0;
+SELECT c0 FROM t1 FORCE INDEX (i1) WHERE c1 LIKE "" GROUP BY c0;
+SELECT c0 FROM t1 FORCE INDEX (i1) WHERE c1 LIKE "k5" GROUP BY c0;
+DROP TABLE t1;
+
+--echo # Multi-byte character set: 40-byte key part, 80-byte LIKE buffer.
+CREATE TABLE t1 (c0 INT, c1 CHAR(10) CHARACTER SET utf8mb4 NOT NULL,
+                 PRIMARY KEY (c1), KEY i1 (c0));
+INSERT INTO t1
+  WITH RECURSIVE s(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM s WHERE n < 999)
+  SELECT n % 3, IF(n = 0, "", CONCAT("k", n)) FROM s;
+ANALYZE TABLE t1;
+SELECT c0 FROM t1 WHERE c1 LIKE "" GROUP BY c0;
+EXPLAIN SELECT c0 FROM t1 FORCE INDEX (i1) WHERE c1 LIKE "k7" GROUP BY c0;
+SELECT c0 FROM t1 FORCE INDEX (i1) WHERE c1 LIKE "k7" GROUP BY c0;
+DROP TABLE t1;

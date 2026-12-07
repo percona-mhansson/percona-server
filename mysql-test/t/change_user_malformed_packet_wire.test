@@ -1,0 +1,218 @@
+--echo #
+--echo # Bug#39603366: Out-of-Bounds Read in COM_CHANGE_USER Client Plugin Parsing
+--echo #
+--echo # Send real COM_CHANGE_USER packets over a raw socket, so that the
+--echo # server parses exactly the bytes it received. Every malformed packet
+--echo # must be rejected with ER_UNKNOWN_COM_ERROR (1047) without reading past
+--echo # the end of the packet, and well-formed packets with and without the
+--echo # optional fields must still be accepted.
+--echo #
+--echo # On the server without the fix, the "long database name not terminated"
+--echo # case reads uninitialized memory after the end of the packet, which is
+--echo # reported when the test runs with --valgrind-mysqld.
+--echo #
+
+# Clients without CLIENT_PLUGIN_AUTH can only use mysql_native_password.
+# Under valgrind its deprecation warning can be split by valgrind output.
+call mtr.add_suppression("Plugin mysql_native_password reported");
+
+CREATE DATABASE wire_db;
+CREATE USER wire_u@'%' IDENTIFIED WITH caching_sha2_password;
+CREATE USER wire_n@'%' IDENTIFIED WITH mysql_native_password;
+GRANT ALL ON wire_db.* TO wire_u@'%', wire_n@'%';
+GRANT SELECT ON performance_schema.* TO wire_u@'%';
+
+--perl
+use strict;
+use warnings;
+use IO::Socket::INET;
+
+my $port = $ENV{MASTER_MYPORT};
+
+use constant {
+  CLIENT_LONG_PASSWORD => 0x1,
+  CLIENT_PROTOCOL_41 => 0x200,
+  CLIENT_TRANSACTIONS => 0x2000,
+  CLIENT_SECURE_CONNECTION => 0x8000,
+  CLIENT_PLUGIN_AUTH => 0x80000,
+  CLIENT_CONNECT_ATTRS => 0x100000,
+};
+my $base_caps = CLIENT_LONG_PASSWORD | CLIENT_PROTOCOL_41 |
+                CLIENT_TRANSACTIONS | CLIENT_SECURE_CONNECTION;
+my $plugin = "caching_sha2_password";
+
+sub read_packet {
+  my ($s) = @_;
+  my $hdr = '';
+  while (length($hdr) < 4) {
+    my $r = sysread($s, $hdr, 4 - length($hdr), length($hdr));
+    return undef unless $r;
+  }
+  my ($l1, $l2, $l3, $seq) = unpack('C4', $hdr);
+  my $len = $l1 | ($l2 << 8) | ($l3 << 16);
+  my $data = '';
+  while (length($data) < $len) {
+    my $r = sysread($s, $data, $len - length($data), length($data));
+    return undef unless $r;
+  }
+  return ($seq, $data);
+}
+
+sub write_packet {
+  my ($s, $seq, $data) = @_;
+  my $len = length($data);
+  syswrite($s, pack('CCCC', $len & 0xff, ($len >> 8) & 0xff,
+                    ($len >> 16) & 0xff, $seq) . $data);
+}
+
+sub lenenc_str {
+  my ($str) = @_;
+  return chr(length($str)) . $str;
+}
+
+sub attrs {
+  my (%kv) = @_;
+  my $body = join('', map { lenenc_str($_) . lenenc_str($kv{$_}) }
+                      sort keys %kv);
+  return lenenc_str($body);
+}
+
+# Reads the authentication result. Returns 0 on OK, the error code on ERR
+# and -1 if the server closed the connection.
+sub auth_result {
+  my ($s) = @_;
+  while (1) {
+    my ($seq, $d) = read_packet($s);
+    return -1 unless defined $d;
+    my $t = ord(substr($d, 0, 1));
+    return 0 if $t == 0x00;
+    return unpack('v', substr($d, 1, 2)) if $t == 0xff;
+    # Authentication switch request: answer with an empty password.
+    write_packet($s, $seq + 1, '') if $t == 0xfe;
+  }
+}
+
+sub connect_client {
+  my ($caps) = @_;
+  my $s = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => $port,
+                                Proto => 'tcp') or die "connect: $!";
+  my ($seq, $hs) = read_packet($s);
+  die "no handshake" unless defined $hs;
+  my $user = ($caps & CLIENT_PLUGIN_AUTH) ? "wire_u" : "wire_n";
+  my $resp = pack('VVC', $caps, 16 * 1024 * 1024, 255) . ("\0" x 23) .
+             "$user\0" . "\0";
+  $resp .= "$plugin\0" if $caps & CLIENT_PLUGIN_AUTH;
+  $resp .= attrs('_client_name' => 'wire_connect')
+    if $caps & CLIENT_CONNECT_ATTRS;
+  write_packet($s, $seq + 1, $resp);
+  my $rc = auth_result($s);
+  die "connect failed: $rc" if $rc != 0;
+  return $s;
+}
+
+# Runs a query and returns its rows as strings joined with ','.
+sub query {
+  my ($s, $sql) = @_;
+  write_packet($s, 0, "\x03" . $sql);
+  my ($seq, $d) = read_packet($s);
+  die "connection closed" unless defined $d;
+  die "query error " . unpack('v', substr($d, 1, 2))
+    if ord(substr($d, 0, 1)) == 0xff;
+  my $ncols = ord(substr($d, 0, 1));
+  read_packet($s) for 1 .. $ncols;
+  read_packet($s);    # end of column definitions
+  my @rows;
+  while (1) {
+    ($seq, $d) = read_packet($s);
+    last if ord(substr($d, 0, 1)) == 0xfe && length($d) < 9;
+    my @vals;
+    my $pos = 0;
+    for (1 .. $ncols) {
+      my $l = ord(substr($d, $pos, 1));
+      $pos++;
+      if ($l == 0xfb) {
+        push @vals, 'NULL';
+      } else {
+        push @vals, substr($d, $pos, $l);
+        $pos += $l;
+      }
+    }
+    push @rows, join(',', @vals);
+  }
+  return @rows;
+}
+
+# Sends COM_CHANGE_USER with the given payload on a new connection and
+# prints the result.
+sub change_user {
+  my ($label, $caps, $payload, @queries) = @_;
+  my $s = connect_client($caps);
+  write_packet($s, 0, "\x11" . $payload);
+  my $rc = auth_result($s);
+  if ($rc < 0) {
+    print "$label: connection closed\n";
+  } elsif ($rc > 0) {
+    print "$label: error $rc\n";
+  } else {
+    print "$label: ok\n";
+    print "  $_\n" for map { query($s, $_) } @queries;
+  }
+  close($s);
+}
+
+my $plugin_caps = $base_caps | CLIENT_PLUGIN_AUTH;
+my $attrs_caps = $plugin_caps | CLIENT_CONNECT_ATTRS;
+my $charset = pack('v', 255);
+my @check = ('SELECT DATABASE(), CURRENT_USER()');
+
+print "# Malformed packets\n";
+change_user('user name not terminated', $plugin_caps, "wire_u");
+change_user('auth response length past end', $plugin_caps,
+            "wire_u\0" . "\x05" . "ab");
+change_user('auth response up to end, no database', $plugin_caps,
+            "wire_u\0" . "\x02" . "ab");
+change_user('database name not terminated', $plugin_caps,
+            "wire_u\0" . "\0" . "wire_db");
+# A packet larger than the initial network buffer (net_buffer_length=16384,
+# pinned in the -master.opt file) makes the server grow the buffer, so the
+# bytes after the packet are not initialized. The packet is 16393 bytes long.
+change_user('long database name not terminated', $plugin_caps,
+            "wire_u\0" . "\0" . ("d" x 16384));
+change_user('one character set byte, no plugin name', $plugin_caps,
+            "wire_u\0" . "\0" . "wire_db\0" . "\x21");
+change_user('plugin name not terminated', $plugin_caps,
+            "wire_u\0" . "\0" . "wire_db\0" . $charset . $plugin);
+change_user('database name not terminated, no CLIENT_PLUGIN_AUTH',
+            $base_caps, "wire_n\0" . "\0" . "wire_db");
+
+print "# Well-formed packets\n";
+change_user('no character set, no CLIENT_PLUGIN_AUTH', $base_caps,
+            "wire_n\0" . "\0" . "wire_db\0", @check);
+change_user('one character set byte, no CLIENT_PLUGIN_AUTH', $base_caps,
+            "wire_n\0" . "\0" . "wire_db\0" . "\x21", @check);
+change_user('empty database, plugin name', $plugin_caps,
+            "wire_u\0" . "\0" . "\0" . $charset . "$plugin\0", @check);
+change_user('database, plugin name and connection attributes', $attrs_caps,
+            "wire_u\0" . "\0" . "wire_db\0" . $charset . "$plugin\0" .
+            attrs('_client_name' => 'wire_change_user',
+                  'wire_key' => 'wire_value'),
+            @check,
+            'SELECT ATTR_NAME, ATTR_VALUE ' .
+            'FROM performance_schema.session_connect_attrs ' .
+            'WHERE PROCESSLIST_ID = CONNECTION_ID() ORDER BY ATTR_NAME');
+EOF
+
+--echo # The server is still alive
+SELECT 1;
+
+--echo # Regular COM_CHANGE_USER to another user and database
+connect (con1,localhost,root,,);
+--change_user wire_u,,wire_db
+SELECT DATABASE(), CURRENT_USER();
+--change_user root,,test
+SELECT DATABASE(), CURRENT_USER();
+--disconnect con1
+--connection default
+
+DROP USER wire_u@'%', wire_n@'%';
+DROP DATABASE wire_db;

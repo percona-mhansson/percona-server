@@ -1,0 +1,44 @@
+--echo #
+--echo # Bug#39234789 MySQL 8.0.45 - InnoDB FTS Boolean Mode Stack Overflow
+--echo #
+
+CREATE TABLE t1 (a VARCHAR(200), FULLTEXT KEY (a)) ENGINE=InnoDB;
+INSERT INTO t1 VALUES ('Offside'), ('City Of God'), ('City Lights'), ('alpha beta');
+
+--echo # '+city' must not be lost when followed by a subexpression: every row
+--echo # matching 'city' is expected, 'Offside' (matching only 'of*') is not.
+--sorted_result
+SELECT a FROM t1 WHERE MATCH a AGAINST ('+city (of*)' IN BOOLEAN MODE);
+
+--echo # Repeated subexpressions must not build a deeply nested AST. The
+--echo # subexpression limit is reported as an error instead of a stack overflow.
+--disable_query_log
+let $q= (alpha);
+let $i= 20;
+while ($i)
+{
+  let $q= $q (alpha);
+  dec $i;
+}
+eval SELECT COUNT(*) FROM t1 WHERE MATCH a AGAINST ('$q' IN BOOLEAN MODE);
+let $q= (alpha);
+let $i= 2000;
+while ($i)
+{
+  let $q= $q (alpha);
+  dec $i;
+}
+--error 209
+eval SELECT COUNT(*) FROM t1 WHERE MATCH a AGAINST ('$q' IN BOOLEAN MODE);
+let $q= +city;
+let $i= 2000;
+while ($i)
+{
+  let $q= $q (of*);
+  dec $i;
+}
+--error 209
+eval SELECT a FROM t1 WHERE MATCH a AGAINST ('$q' IN BOOLEAN MODE);
+--enable_query_log
+
+DROP TABLE t1;

@@ -1,0 +1,21 @@
+RESET MASTER;
+CREATE DATABASE db1;
+CREATE TABLE db1.t1 (i INT, c VARCHAR(200));
+SET SESSION binlog_transaction_compression = ON;
+BEGIN;
+INSERT INTO db1.t1 VALUES (1, REPEAT('a', 100));
+INSERT INTO db1.t1 VALUES (2, REPEAT('b', 100));
+UPDATE db1.t1 SET c = REPEAT('c', 100) WHERE i = 1;
+DELETE FROM db1.t1 WHERE i = 2;
+COMMIT;
+SET SESSION binlog_transaction_compression = OFF;
+FLUSH BINARY LOGS;
+# Rewriting the compressed transaction works without the debug points.
+include/assert_grep.inc [The rewritten database name is used for the events in the compressed transaction]
+# Case 1: allocation failure while rewriting the events inside the payload.
+include/assert_grep.inc [mysqlbinlog reports the rewrite error and stops]
+# Case 2: allocation failure while growing the event buffer for the
+# rewritten payload.
+include/assert_grep.inc [mysqlbinlog reports the rewrite error and stops]
+# Cleanup
+DROP DATABASE db1;

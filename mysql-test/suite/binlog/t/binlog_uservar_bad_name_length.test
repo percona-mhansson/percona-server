@@ -1,0 +1,73 @@
+# ==== Purpose ====
+#
+# A USER_VAR_EVENT serializes its name with an explicit length. The standalone
+# binlog-event decoder only rejected an empty name; it did not bound the name
+# length against the identifier length limit before retaining the name.
+# mysqlbinlog's User_var_log_event::print() then copied that name into a fixed
+# NAME_LEN-sized stack buffer, so an event declaring a name longer than NAME_LEN
+# overran the buffer. The length is attacker controlled: it comes off the wire
+# from a malicious or corrupted source, or out of a crafted binlog.
+#
+# ==== Requirements ====
+#
+# R1. A USER_VAR_EVENT whose declared name length exceeds the identifier length
+#     limit must be rejected while it is decoded.
+#
+# R2. A USER_VAR_EVENT whose name fits the identifier length limit must still
+#     decode, so that R1 is not satisfied by refusing user-variable events in
+#     general.
+#
+# The malformed event is produced by the server itself: the debug point
+# "user_var_write_overlong_name" in User_var_log_event::write() emits a name
+# longer than NAME_LEN while keeping the event well-formed in every other
+# respect. Generating the event at write time keeps the test independent of the
+# on-disk binlog layout, so there are no pre-crafted binary log files to
+# maintain as the format evolves. It requires a debug server, and statement-based
+# logging so that the user variable is logged as a USER_VAR_EVENT.
+
+--source include/have_log_bin.inc
+--source include/have_debug.inc
+--source include/have_binlog_format_statement.inc
+
+--echo # Init: start from a fresh binary log.
+RESET MASTER;
+
+CREATE TABLE t1 (c VARCHAR(64));
+SET @uv= 'x';
+
+--echo #
+--echo # R2: a user-variable name within the limit decodes normally.
+--echo #
+INSERT INTO t1 VALUES (@uv);
+--source include/save_binlog_position.inc
+FLUSH BINARY LOGS;
+
+--exec $MYSQL_BINLOG $binlog_fullpath > $MYSQLTEST_VARDIR/tmp/uservar_good_name.out 2>&1
+--let $assert_text= a user-variable name within the limit is not rejected
+--let $assert_file= $MYSQLTEST_VARDIR/tmp/uservar_good_name.out
+--let $assert_select= Found invalid event in binary log
+--let $assert_count= 0
+--source include/assert_grep.inc
+
+--echo #
+--echo # R1: a name longer than NAME_LEN must be refused instead of copied into
+--echo #     the fixed-size stack buffer in User_var_log_event::print().
+--echo #
+--let $debug_point= user_var_write_overlong_name
+--source include/add_debug_point.inc
+INSERT INTO t1 VALUES (@uv);
+--source include/remove_debug_point.inc
+--source include/save_binlog_position.inc
+FLUSH BINARY LOGS;
+
+--error 1
+--exec $MYSQL_BINLOG $binlog_fullpath > $MYSQLTEST_VARDIR/tmp/uservar_bad_name.out 2>&1
+--let $assert_text= the over-long user-variable name is rejected while decoding
+--let $assert_file= $MYSQLTEST_VARDIR/tmp/uservar_bad_name.out
+--let $assert_select= Found invalid event in binary log
+--let $assert_count= 1
+--source include/assert_grep.inc
+
+DROP TABLE t1;
+--remove_file $MYSQLTEST_VARDIR/tmp/uservar_good_name.out
+--remove_file $MYSQLTEST_VARDIR/tmp/uservar_bad_name.out

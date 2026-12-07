@@ -25,6 +25,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "my_byteorder.h"
 #include "my_inttypes.h"
@@ -898,6 +899,247 @@ TEST_F(JsonBinaryTest, CorruptedBinaryTest) {
     SCOPED_TRACE("");
     check_corruption(thd(), a[i]);
   }
+}
+
+// Type and literal codes used by the binary JSON format. These are private to
+// sql-common/json_binary.cc in this version.
+constexpr int JSONB_TYPE_SMALL_OBJECT = 0x0;
+constexpr int JSONB_TYPE_LARGE_OBJECT = 0x1;
+constexpr int JSONB_TYPE_SMALL_ARRAY = 0x2;
+constexpr int JSONB_TYPE_LARGE_ARRAY = 0x3;
+constexpr int JSONB_TYPE_LITERAL = 0x4;
+constexpr int JSONB_TYPE_INT32 = 0x7;
+constexpr int JSONB_TYPE_STRING = 0xC;
+constexpr int JSONB_TYPE_OPAQUE = 0xF;
+constexpr int JSONB_NULL_LITERAL = 0x0;
+constexpr int JSONB_TRUE_LITERAL = 0x1;
+
+/// Build a binary JSON buffer from a list of byte values.
+static std::string make_binary(std::initializer_list<int> bytes) {
+  std::string buf;
+  for (int b : bytes) buf.push_back(static_cast<char>(b));
+  return buf;
+}
+
+/**
+  Test that a large array whose header size wraps around in 32-bit
+  arithmetic is rejected. 0x33333334 value entries of 5 bytes each
+  take 0x100000004 bytes, which would wrap to 4.
+*/
+TEST_F(JsonBinaryTest, LargeArrayHeaderOverflow) {
+  const std::string buf = make_binary({
+      JSONB_TYPE_LARGE_ARRAY,
+      0x34, 0x33, 0x33, 0x33,  // element count
+      12, 0, 0, 0,             // size in bytes
+      0, 0, 0, 0,              // padding
+  });
+  EXPECT_EQ(Value::ERROR, parse_binary(buf.data(), buf.size()).type());
+}
+
+/**
+  Test that strings and opaque values whose length doesn't fit in the
+  buffer are rejected, also when length + size of length field wraps
+  around in 32-bit arithmetic.
+*/
+TEST_F(JsonBinaryTest, ScalarLengthOverflow) {
+  // String with length 0xFFFFFFFF.
+  std::string buf =
+      make_binary({JSONB_TYPE_STRING, 0xff, 0xff, 0xff, 0xff, 0x0f, 'a'});
+  EXPECT_EQ(Value::ERROR, parse_binary(buf.data(), buf.size()).type());
+
+  // String with length 0xFFFFFFFB. Adding the 5 byte length field wraps to 0.
+  buf = make_binary({JSONB_TYPE_STRING, 0xfb, 0xff, 0xff, 0xff, 0x0f, 'a'});
+  EXPECT_EQ(Value::ERROR, parse_binary(buf.data(), buf.size()).type());
+
+  // Opaque with length 0xFFFFFFFA. Adding the 6 byte prefix wraps to 0.
+  buf = make_binary(
+      {JSONB_TYPE_OPAQUE, MYSQL_TYPE_BLOB, 0xfa, 0xff, 0xff, 0xff, 0x0f, 'a'});
+  EXPECT_EQ(Value::ERROR, parse_binary(buf.data(), buf.size()).type());
+
+  // Control: a string with a valid, non-minimally encoded length.
+  buf = make_binary({JSONB_TYPE_STRING, 0x81, 0x80, 0x80, 0x80, 0x00, 'a'});
+  const Value v = parse_binary(buf.data(), buf.size());
+  EXPECT_EQ(Value::STRING, v.type());
+  EXPECT_EQ("a", get_string(v));
+}
+
+/**
+  Build a large object with one member whose key is stored at the given
+  offset. The key "a" is physically located at offset 19, right after the
+  key and value entries. Another "a" follows the end of the object, so that
+  a lookup reading past the end can find a match.
+*/
+static std::string large_object_with_key_offset(uint32 key_offset) {
+  return make_binary({
+      JSONB_TYPE_LARGE_OBJECT,
+      1, 0, 0, 0,   // element count
+      20, 0, 0, 0,  // size in bytes
+      // key entry: offset and length
+      static_cast<int>(key_offset & 0xff),
+      static_cast<int>((key_offset >> 8) & 0xff),
+      static_cast<int>((key_offset >> 16) & 0xff),
+      static_cast<int>((key_offset >> 24) & 0xff), 1, 0,
+      // value entry: inlined true literal
+      JSONB_TYPE_LITERAL, JSONB_TRUE_LITERAL, 0, 0, 0,
+      // key
+      'a',
+      // outside of the object
+      'a',
+  });
+}
+
+/**
+  Build a small object with one member whose key is stored at the given
+  offset. The key "a" is physically located at offset 11, right after the
+  key and value entries. Another "a" follows the end of the object, so that
+  a lookup reading past the end can find a match.
+*/
+static std::string small_object_with_key_offset(uint16 key_offset) {
+  return make_binary({
+      JSONB_TYPE_SMALL_OBJECT,
+      1, 0,   // element count
+      12, 0,  // size in bytes
+      // key entry: offset and length
+      key_offset & 0xff, key_offset >> 8, 1, 0,
+      // value entry: inlined true literal
+      JSONB_TYPE_LITERAL, JSONB_TRUE_LITERAL, 0,
+      // key
+      'a',
+      // outside of the object
+      'a',
+  });
+}
+
+/**
+  Check that the single key of an object is rejected by key(), is_valid()
+  and lookup().
+*/
+static void check_invalid_key(const std::string &buf, std::string_view key) {
+  const Value v = parse_binary(buf.data(), buf.size());
+  ASSERT_EQ(Value::OBJECT, v.type());
+  ASSERT_EQ(1U, v.element_count());
+  EXPECT_EQ(Value::ERROR, v.key(0).type());
+  EXPECT_FALSE(v.is_valid());
+  EXPECT_EQ(v.element_count(), v.lookup_index(key.data(), key.size()));
+  EXPECT_EQ(Value::ERROR, v.lookup(key.data(), key.size()).type());
+}
+
+/**
+  Test that keys pointing outside of the object, or into its header, are
+  rejected both by indexed access and by lookup.
+*/
+TEST_F(JsonBinaryTest, InvalidKeyRange) {
+  // Control: correct key offsets.
+  for (const std::string &buf :
+       {large_object_with_key_offset(19), small_object_with_key_offset(11)}) {
+    const Value v = parse_binary(buf.data(), buf.size());
+    ASSERT_EQ(Value::OBJECT, v.type());
+    EXPECT_TRUE(v.is_valid());
+    EXPECT_EQ("a", get_string(v.key(0)));
+    EXPECT_EQ(0U, v.lookup_index("a"));
+    EXPECT_EQ(Value::LITERAL_TRUE, v.lookup("a").type());
+  }
+
+  {
+    SCOPED_TRACE("large, key offset + length wraps around");
+    check_invalid_key(large_object_with_key_offset(0xffffffff), "a");
+  }
+  {
+    SCOPED_TRACE("large, key offset past end");
+    check_invalid_key(large_object_with_key_offset(20), "a");
+  }
+  {
+    SCOPED_TRACE("small, key offset far past end");
+    check_invalid_key(small_object_with_key_offset(0xffff), "a");
+  }
+  {
+    SCOPED_TRACE("small, key ends one byte past end");
+    check_invalid_key(small_object_with_key_offset(12), "a");
+  }
+  {
+    // Offset 0 points to the low byte of the element count, which is 1.
+    SCOPED_TRACE("small, key offset inside header");
+    check_invalid_key(small_object_with_key_offset(0), "\x01");
+  }
+}
+
+/**
+  Test that has_space() doesn't report space for a value that overlaps
+  the value entries.
+*/
+TEST_F(JsonBinaryTest, HasSpaceValueInHeader) {
+  const std::string buf = make_binary({
+      JSONB_TYPE_SMALL_ARRAY,
+      2, 0,   // element count
+      14, 0,  // size in bytes
+      // value entry 0: int32 stored at offset 7, inside value entry 1
+      JSONB_TYPE_INT32, 7, 0,
+      // value entry 1: inlined null literal
+      JSONB_TYPE_LITERAL, JSONB_NULL_LITERAL, 0,
+      // unused space
+      0, 0, 0, 0,
+  });
+  const Value v = parse_binary(buf.data(), buf.size());
+  ASSERT_EQ(Value::ARRAY, v.type());
+  size_t offset = 0;
+  EXPECT_FALSE(v.has_space(0, 4, &offset));
+  EXPECT_EQ(0U, offset);
+}
+
+/**
+  Test that has_space() doesn't report space when the next non-inlined
+  value is stored before the value being replaced.
+*/
+TEST_F(JsonBinaryTest, HasSpaceNextValueBeforeCurrent) {
+  const std::string buf = make_binary({
+      JSONB_TYPE_SMALL_ARRAY,
+      2, 0,   // element count
+      18, 0,  // size in bytes
+      // value entry 0: int32 at offset 14
+      JSONB_TYPE_INT32, 14, 0,
+      // value entry 1: int32 at offset 10
+      JSONB_TYPE_INT32, 10, 0,
+      // value 1
+      1, 0, 0, 0,
+      // value 0
+      2, 0, 0, 0,
+  });
+  const Value v = parse_binary(buf.data(), buf.size());
+  ASSERT_EQ(Value::ARRAY, v.type());
+  EXPECT_TRUE(v.is_valid());
+  EXPECT_EQ(2, v.element(0).get_int64());
+  EXPECT_EQ(1, v.element(1).get_int64());
+
+  // Control: the value fits in its original location.
+  size_t offset = 0;
+  EXPECT_TRUE(v.has_space(0, 4, &offset));
+  EXPECT_EQ(14U, offset);
+
+  // The space between value 0 and the end is not enough.
+  offset = 0;
+  EXPECT_FALSE(v.has_space(0, 5, &offset));
+  EXPECT_EQ(0U, offset);
+}
+
+/**
+  Test that has_space() doesn't report space for a scalar whose extent
+  goes beyond the end of the array.
+*/
+TEST_F(JsonBinaryTest, HasSpaceElementPastEnd) {
+  const std::string buf = make_binary({
+      JSONB_TYPE_SMALL_ARRAY,
+      1, 0,  // element count
+      8, 0,  // size in bytes
+      // value entry 0: int32 at offset 7, but only one byte is available
+      JSONB_TYPE_INT32, 7, 0,
+      0,
+  });
+  const Value v = parse_binary(buf.data(), buf.size());
+  ASSERT_EQ(Value::ARRAY, v.type());
+  EXPECT_FALSE(v.is_valid());
+  size_t offset = 0;
+  EXPECT_FALSE(v.has_space(0, 1, &offset));
+  EXPECT_EQ(0U, offset);
 }
 
 /// How big is the serialized version of a Json_dom?

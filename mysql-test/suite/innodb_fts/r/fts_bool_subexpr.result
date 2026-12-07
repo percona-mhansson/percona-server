@@ -1,0 +1,18 @@
+#
+# Bug#39234789 MySQL 8.0.45 - InnoDB FTS Boolean Mode Stack Overflow
+#
+CREATE TABLE t1 (a VARCHAR(200), FULLTEXT KEY (a)) ENGINE=InnoDB;
+INSERT INTO t1 VALUES ('Offside'), ('City Of God'), ('City Lights'), ('alpha beta');
+# '+city' must not be lost when followed by a subexpression: every row
+# matching 'city' is expected, 'Offside' (matching only 'of*') is not.
+SELECT a FROM t1 WHERE MATCH a AGAINST ('+city (of*)' IN BOOLEAN MODE);
+a
+City Lights
+City Of God
+# Repeated subexpressions must not build a deeply nested AST. The
+# subexpression limit is reported as an error instead of a stack overflow.
+COUNT(*)
+1
+ERROR HY000: Too many nested sub-expressions in a full-text search
+ERROR HY000: Too many nested sub-expressions in a full-text search
+DROP TABLE t1;

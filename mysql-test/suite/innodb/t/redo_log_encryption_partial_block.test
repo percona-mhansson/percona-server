@@ -1,0 +1,137 @@
+################################################################################
+#
+# Verify that changing the redo encryption mode never rewrites redo that is
+# already in the last, partially filled redo block using the new mode. Each
+# scenario keeps a marker at the end of the partial block when the mode changes
+# and checks the raw redo files afterwards. Covers live changes, a change while
+# redo logging is disabled, and startups configured with a mode that differs
+# from the one used for the recovered partial block.
+#
+################################################################################
+
+--source include/have_perl_64bit_int.inc
+--source include/have_component_keyring_file.inc
+--source suite/component_keyring_file/inc/setup_component.inc
+
+--let $restart_parameters =
+
+--disable_query_log
+call mtr.add_suppression("\\[Warning\\] .*MY-\\d+.* InnoDB redo logging is disabled. All data could be lost in case of a server crash");
+call mtr.add_suppression("\\[Warning\\] .*MY-\\d+.* InnoDB redo logging is enabled. Data is now safe and can be recovered in case of a server crash.");
+# The encryption mode change writes a single mtr of dummy records, while
+# recovery treats each dummy record as a separate group. A crash soon after,
+# while the last block still contains those records, makes recovery report a
+# different first_rec_group for that block.
+call mtr.add_suppression("The last block of redo had corrupted first_rec_group");
+--enable_query_log
+
+DO innodb_redo_log_consumer_register();
+SET GLOBAL innodb_monitor_enable = 'log_lsn_current';
+SET GLOBAL innodb_monitor_enable = 'log_lsn_last_flush';
+CREATE TABLE t1 (a INT PRIMARY KEY, b CHAR(64) CHARACTER SET latin1)
+ENGINE = InnoDB STATS_PERSISTENT = 0;
+
+--connect(con1,localhost,root,,)
+--connection default
+
+--echo # Live change from OFF to ON: marker a must stay in plaintext.
+--let $redo_marker_pk = 1
+BEGIN;
+--let $redo_marker = a
+--source ../include/redo_log_marker_in_partial_block.inc
+SET GLOBAL innodb_redo_log_encrypt = ON;
+COMMIT;
+--source ../include/redo_log_complete_partial_block.inc
+
+--echo # Live change from ON to OFF: marker b must stay encrypted.
+BEGIN;
+--let $redo_marker = b
+--source ../include/redo_log_marker_in_partial_block.inc
+SET GLOBAL innodb_redo_log_encrypt = OFF;
+COMMIT;
+--source ../include/redo_log_complete_partial_block.inc
+
+--echo # Change from ON to OFF while redo logging is disabled: marker c must
+--echo # stay encrypted.
+SET GLOBAL innodb_redo_log_encrypt = ON;
+BEGIN;
+--let $redo_marker = c
+--source ../include/redo_log_marker_in_partial_block.inc
+--connection con1
+ALTER INSTANCE DISABLE INNODB REDO_LOG;
+SET GLOBAL innodb_redo_log_encrypt = OFF;
+ALTER INSTANCE ENABLE INNODB REDO_LOG;
+--connection default
+COMMIT;
+--source ../include/redo_log_complete_partial_block.inc
+
+--disconnect con1
+
+--let MYSQLD_DATADIR = `SELECT @@datadir`
+--source include/kill_mysqld.inc
+
+--let REDO_MARKERS_NOT_VISIBLE_IN_PLAINTEXT = b,c
+--let REDO_MARKERS_VISIBLE_IN_PLAINTEXT = a
+--source ../include/verify_redo_log_marker_encryption.inc
+
+--source include/start_mysqld.inc
+
+--echo # Startup configured OFF after a crash with an encrypted partial block:
+--echo # marker d must stay encrypted, while new redo with marker e is in
+--echo # plaintext.
+DO innodb_redo_log_consumer_register();
+SET GLOBAL innodb_monitor_enable = 'log_lsn_current';
+SET GLOBAL innodb_monitor_enable = 'log_lsn_last_flush';
+SET GLOBAL innodb_redo_log_encrypt = ON;
+BEGIN;
+--let $redo_marker = d
+--let $redo_marker_wait_for_flush = 1
+--source ../include/redo_log_marker_in_partial_block.inc
+
+--source include/kill_mysqld.inc
+--source include/start_mysqld.inc
+
+SELECT @@global.innodb_redo_log_encrypt;
+DO innodb_redo_log_consumer_register();
+SET GLOBAL innodb_monitor_enable = 'log_lsn_current';
+SET GLOBAL innodb_monitor_enable = 'log_lsn_last_flush';
+INSERT INTO t1 VALUES (1000, REPEAT('e', 64));
+--source ../include/redo_log_complete_partial_block.inc
+
+--echo # Startup configured ON after a crash with a plaintext partial block:
+--echo # marker f must stay in plaintext, while new redo with marker g is
+--echo # encrypted.
+# Recovery loads the redo encryption metadata only if it reads an encrypted
+# block. Otherwise redo is written in plaintext until late in the startup,
+# which could complete the block with marker f in plaintext before encryption
+# is used. Write a complete encrypted block just before the crash, so recovery
+# reads it and all redo written after recovery is encrypted.
+SET GLOBAL innodb_redo_log_encrypt = ON;
+--source ../include/redo_log_complete_partial_block.inc
+SET GLOBAL innodb_redo_log_encrypt = OFF;
+BEGIN;
+--let $redo_marker = f
+--let $redo_marker_wait_for_flush = 1
+--source ../include/redo_log_marker_in_partial_block.inc
+
+--source include/kill_mysqld.inc
+--let $restart_parameters = restart: --innodb_redo_log_encrypt=ON
+--source include/start_mysqld.inc
+
+SELECT @@global.innodb_redo_log_encrypt;
+DO innodb_redo_log_consumer_register();
+INSERT INTO t1 VALUES (1001, REPEAT('g', 64));
+
+--source include/kill_mysqld.inc
+
+--let REDO_MARKERS_NOT_VISIBLE_IN_PLAINTEXT = b,c,d,g
+--let REDO_MARKERS_VISIBLE_IN_PLAINTEXT = a,e,f
+--source ../include/verify_redo_log_marker_encryption.inc
+
+--let $restart_parameters =
+--source include/start_mysqld.inc
+
+SELECT LEFT(b, 8), COUNT(*) > 0 FROM t1 GROUP BY LEFT(b, 8) ORDER BY 1;
+DROP TABLE t1;
+
+--source suite/component_keyring_file/inc/teardown_component.inc

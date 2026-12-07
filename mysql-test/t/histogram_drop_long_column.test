@@ -1,0 +1,29 @@
+--echo #
+--echo # Bug#39882926: DROP HISTOGRAM crashes on an over-length column name
+--echo #
+
+CREATE TABLE t1 (a INT, b INT);
+INSERT INTO t1 VALUES (1, 1), (2, 2);
+ANALYZE TABLE t1 UPDATE HISTOGRAM ON a;
+
+--echo # Names longer than NAME_LEN (192 bytes) must be rejected before they
+--echo # are copied into the fixed-size dictionary buffers.
+let $long_name = `SELECT REPEAT("c", 193)`;
+eval ANALYZE TABLE t1 DROP HISTOGRAM ON $long_name;
+let $long_name = `SELECT REPEAT("c", 1000)`;
+eval ANALYZE TABLE t1 DROP HISTOGRAM ON $long_name;
+--echo # 65 three-byte characters: 195 bytes.
+let $long_name = `SELECT REPEAT(_utf8mb4 0xE282AC, 65)`;
+eval ANALYZE TABLE t1 DROP HISTOGRAM ON `$long_name`;
+
+--echo # A name of exactly NAME_LEN bytes reaches the dictionary as before.
+let $max_name = `SELECT REPEAT("c", 192)`;
+eval ANALYZE TABLE t1 DROP HISTOGRAM ON $max_name;
+
+--echo # Existing behaviour is unchanged.
+ANALYZE TABLE t1 DROP HISTOGRAM ON b;
+ANALYZE TABLE t1 DROP HISTOGRAM ON a;
+SELECT COUNT(*) FROM information_schema.column_statistics
+  WHERE schema_name = "test" AND table_name = "t1";
+
+DROP TABLE t1;

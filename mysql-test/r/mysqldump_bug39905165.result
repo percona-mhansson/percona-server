@@ -1,0 +1,84 @@
+#
+# Bug#39905165: MySQL mysqldump quote_name stack overflow on
+#               server-supplied table names
+#
+# Valid table names that expand the most when quoted for LIKE must be
+# dumped and restored. Oversized names are injected with DBUG in
+# mysqldump_bug39905165_debug.
+#
+CREATE DATABASE test_bug39905165;
+USE test_bug39905165;
+# Each backslash is quoted for LIKE as four bytes, each of _ % ' as two.
+# MEMORY tables have no data file, whose encoded name would exceed the
+# file system limit. The statements are written by perl, as mysqltest
+# and prepared statements cannot pass them as they are.
+SET @t_bs = REPEAT('\\', 64);
+SET @t_mix = CONCAT(REPEAT('_%''', 21), '_');
+SET @check_rows = CONCAT('SELECT a FROM `', @t_bs, '` UNION ALL ',
+'SELECT a FROM `', @t_mix, '` ORDER BY a');
+SELECT TABLE_NAME = @t_bs AS is_t_bs, TABLE_NAME = @t_mix AS is_t_mix,
+CHAR_LENGTH(TABLE_NAME)
+FROM INFORMATION_SCHEMA.TABLES
+WHERE TABLE_SCHEMA = 'test_bug39905165' ORDER BY is_t_bs;
+is_t_bs	is_t_mix	CHAR_LENGTH(TABLE_NAME)
+0	1	64
+1	0	64
+SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE = @t_bs AS on_t_bs
+FROM INFORMATION_SCHEMA.TRIGGERS
+WHERE TRIGGER_SCHEMA = 'test_bug39905165';
+TRIGGER_NAME	on_t_bs
+trg	1
+PREPARE stmt FROM @check_rows;
+EXECUTE stmt;
+a
+2
+10
+DEALLOCATE PREPARE stmt;
+# Dump of the whole database: table status, table structure and
+# triggers are looked up with LIKE.
+DROP DATABASE test_bug39905165;
+CREATE DATABASE test_bug39905165;
+USE test_bug39905165;
+SELECT TABLE_NAME = @t_bs AS is_t_bs, TABLE_NAME = @t_mix AS is_t_mix,
+CHAR_LENGTH(TABLE_NAME)
+FROM INFORMATION_SCHEMA.TABLES
+WHERE TABLE_SCHEMA = 'test_bug39905165' ORDER BY is_t_bs;
+is_t_bs	is_t_mix	CHAR_LENGTH(TABLE_NAME)
+0	1	64
+1	0	64
+SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE = @t_bs AS on_t_bs
+FROM INFORMATION_SCHEMA.TRIGGERS
+WHERE TRIGGER_SCHEMA = 'test_bug39905165';
+TRIGGER_NAME	on_t_bs
+trg	1
+PREPARE stmt FROM @check_rows;
+EXECUTE stmt;
+a
+2
+10
+DEALLOCATE PREPARE stmt;
+# Dump of tables selected on the command line: the actual table names
+# are looked up with LIKE as well.
+DROP DATABASE test_bug39905165;
+CREATE DATABASE test_bug39905165;
+USE test_bug39905165;
+SELECT TABLE_NAME = @t_bs AS is_t_bs, TABLE_NAME = @t_mix AS is_t_mix,
+CHAR_LENGTH(TABLE_NAME)
+FROM INFORMATION_SCHEMA.TABLES
+WHERE TABLE_SCHEMA = 'test_bug39905165' ORDER BY is_t_bs;
+is_t_bs	is_t_mix	CHAR_LENGTH(TABLE_NAME)
+0	1	64
+1	0	64
+SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE = @t_bs AS on_t_bs
+FROM INFORMATION_SCHEMA.TRIGGERS
+WHERE TRIGGER_SCHEMA = 'test_bug39905165';
+TRIGGER_NAME	on_t_bs
+trg	1
+PREPARE stmt FROM @check_rows;
+EXECUTE stmt;
+a
+2
+10
+DEALLOCATE PREPARE stmt;
+DROP DATABASE test_bug39905165;
+USE test;

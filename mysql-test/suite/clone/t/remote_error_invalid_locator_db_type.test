@@ -1,0 +1,60 @@
+# Test that the donor rejects clone locators with an engine type that does
+# not support clone, both in COM_INIT and in COM_ACK.
+#
+# The donor treats ER_CLONE_PROTOCOL as a protocol error and closes the
+# connection without sending the error to the recipient, so the recipient
+# gets ER_NET_READ_ERROR. The donor error is checked in the error log.
+# Rejected COM_INIT fails before the recipient creates the data directory.
+--source include/have_debug.inc
+--source include/have_innodb_max_16k.inc
+
+--let $CLONE_DATADIR = $MYSQL_TMP_DIR/data_new
+--let $HOST = 127.0.0.1
+--let $PORT =`select @@port`
+--let $USER = root
+
+--replace_result $CLONE_PLUGIN CLONE_PLUGIN
+--eval INSTALL PLUGIN clone SONAME '$CLONE_PLUGIN'
+
+--replace_result $HOST HOST $PORT PORT
+--eval SET GLOBAL clone_valid_donor_list = '$HOST:$PORT'
+
+--let $assert_file = $MYSQLTEST_VARDIR/log/mysqld.1.err
+--let $assert_only_after = CURRENT_TEST: clone.remote_error_invalid_locator_db_type
+
+--echo # 1. COM_INIT locator with unknown engine type
+SET GLOBAL DEBUG = '+d,clone_send_invalid_locator_db_type';
+
+--replace_result $CLONE_DATADIR CLONE_DATADIR $HOST HOST $PORT PORT $USER USER
+--error ER_NET_READ_ERROR
+--eval CLONE INSTANCE FROM $USER@$HOST:$PORT IDENTIFIED BY '' DATA DIRECTORY = '$CLONE_DATADIR'
+
+SET GLOBAL DEBUG = '-d,clone_send_invalid_locator_db_type';
+
+--let $assert_text = Donor rejected COM_INIT locator with unknown engine type
+--let $assert_select = Server: COM_INIT: Storage Initialize: error: .*Wrong Clone RPC: Init buffer length
+--let $assert_count = 1
+--source include/assert_grep.inc
+
+--echo # 2. COM_INIT locator with engine type not supporting clone (MyISAM)
+SET GLOBAL DEBUG = '+d,clone_send_locator_db_type_without_clone_callbacks';
+
+--replace_result $CLONE_DATADIR CLONE_DATADIR $HOST HOST $PORT PORT $USER USER
+--error ER_NET_READ_ERROR
+--eval CLONE INSTANCE FROM $USER@$HOST:$PORT IDENTIFIED BY '' DATA DIRECTORY = '$CLONE_DATADIR'
+
+SET GLOBAL DEBUG = '-d,clone_send_locator_db_type_without_clone_callbacks';
+
+--let $assert_text = Donor rejected COM_INIT locator with engine type not supporting clone
+--let $assert_count = 2
+--source include/assert_grep.inc
+
+--echo # 3. COM_ACK locator with unknown engine type
+--let $ack_debug_point = clone_send_invalid_ack_locator_db_type
+--source ../include/clone_invalid_ack_locator.inc
+
+--echo # 4. COM_ACK locator with engine type not supporting clone (MyISAM)
+--let $ack_debug_point = clone_send_ack_locator_db_type_without_clone_callbacks
+--source ../include/clone_invalid_ack_locator.inc
+
+UNINSTALL PLUGIN clone;

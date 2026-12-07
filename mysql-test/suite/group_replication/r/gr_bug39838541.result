@@ -1,0 +1,59 @@
+include/group_replication.inc
+Warnings:
+Note	####	Sending passwords in plain text without SSL/TLS is extremely insecure.
+Note	####	Storing MySQL user name or password information in the connection metadata repository is not secure and is therefore not recommended. Please consider using the USER and PASSWORD connection options for START REPLICA; see the 'START REPLICA Syntax' in the MySQL Manual for more information.
+[connection server1]
+
+############################################################
+# 1. Hold a user lock, so a statement using a Group
+#    Replication UDF blocks after the UDF is initialized.
+[connection server1]
+SELECT GET_LOCK('gr_udf_lock', 0);
+GET_LOCK('gr_udf_lock', 0)
+1
+
+############################################################
+# 2. Run a statement using a Group Replication UDF and wait
+#    until it waits for the user lock.
+[connection server_1]
+SELECT GET_LOCK('gr_udf_lock', 300) AS l, group_replication_reset_member_actions() AS r;
+[connection server1]
+
+############################################################
+# 3. Run UNINSTALL PLUGIN group_replication and wait until it
+#    waits for the UDF reference to be released.
+[connection server_1_1]
+SET DEBUG_SYNC= 'group_replication_udf_unregister_wait SIGNAL uninstall_waiting';
+UNINSTALL PLUGIN group_replication;
+[connection server1]
+SET DEBUG_SYNC= 'now WAIT_FOR uninstall_waiting TIMEOUT 60';
+
+############################################################
+# 4. A new execution of a Group Replication UDF is rejected.
+SELECT group_replication_reset_member_actions();
+ERROR HY000: Can't initialize function 'group_replication_reset_member_actions'; Member must be ONLINE and in the majority partition.
+
+############################################################
+# 5. Release the user lock. The UDF statement completes and
+#    UNINSTALL PLUGIN finishes.
+SELECT RELEASE_LOCK('gr_udf_lock');
+RELEASE_LOCK('gr_udf_lock')
+1
+[connection server_1]
+l	r
+1	OK
+[connection server_1_1]
+SET DEBUG_SYNC= 'RESET';
+
+############################################################
+# 6. The UDF no longer exists.
+[connection server1]
+SELECT group_replication_reset_member_actions();
+ERROR 42000: FUNCTION test.group_replication_reset_member_actions does not exist
+include/assert.inc [The Group Replication plugin is uninstalled]
+
+############################################################
+# 7. Cleanup.
+SET DEBUG_SYNC= 'RESET';
+include/install_group_replication_plugin.inc
+include/group_replication_end.inc

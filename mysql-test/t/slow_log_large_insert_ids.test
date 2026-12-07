@@ -1,0 +1,44 @@
+--echo #
+--echo # The slow query log must not overflow its buffer when it writes
+--echo # 20-character last_insert_id and insert_id values in the SET line
+--echo # before a statement.
+--echo #
+
+--source include/have_log_bin.inc
+
+# Values from 2^63 up are written as signed numbers of 20 characters.
+CREATE TABLE t1 (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                 v BIGINT UNSIGNED) AUTO_INCREMENT = 9223372036854775808;
+
+SET @save_event_scheduler = @@global.event_scheduler;
+SET @save_global_long_query_time = @@global.long_query_time;
+SET GLOBAL event_scheduler = ON;
+# insert_id is recorded only for statement-based binary logging.
+# binlog_format is deprecated in 8.0, but not in 5.7.
+--disable_warnings
+SET @save_binlog_format = @@global.binlog_format;
+SET GLOBAL binlog_format = 'STATEMENT';
+--enable_warnings
+# The event thread takes long_query_time from the global value.
+SET GLOBAL long_query_time = 0;
+
+# Both values are reset at the end of each statement, before it is logged,
+# except for statements of an event, which are logged one by one before
+# the reset. Inside a stored program only a statement that sends a result
+# set marks the query as slow, and the mark stays for the following
+# statements, so SELECT 1 makes the INSERTs logged. The second INSERT is
+# logged with last_insert_id (9223372036854775808 from the first INSERT,
+# read by LAST_INSERT_ID()) and insert_id (9223372036854775809, generated
+# by the second INSERT).
+--let $statement = CREATE EVENT e1 ON SCHEDULE AT NOW() ON COMPLETION NOT PRESERVE DO BEGIN SELECT 1; INSERT INTO t1 (v) VALUES (0); INSERT INTO t1 (v) VALUES (LAST_INSERT_ID()); END
+# The event is dropped after its statements are logged.
+--let $wait_condition = SELECT COUNT(*) = 0 FROM information_schema.events WHERE event_name = 'e1'
+--source t/slow_log_large_insert_ids.inc
+
+SET GLOBAL long_query_time = @save_global_long_query_time;
+--disable_warnings
+SET GLOBAL binlog_format = @save_binlog_format;
+--enable_warnings
+SET GLOBAL event_scheduler = @save_event_scheduler;
+SELECT * FROM t1;
+DROP TABLE t1;

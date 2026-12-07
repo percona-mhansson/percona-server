@@ -1,0 +1,65 @@
+#
+# Bug#37258813 btr_page_reorganize_low may cause crash recovery failure
+#
+# A page reorganization that is not redo logged must never be
+# followed by redo logged changes of the same page. The test checks
+# that redo logged reorganizations are replayed correctly by crash
+# recovery, and that a size mismatch after reorganization is fatal
+# instead of leaving an unlogged page in the buffer pool.
+#
+call mtr.add_suppression("\\[ERROR\\] \\[MY-[0-9]+\\] \\[InnoDB\\] Page old data size");
+call mtr.add_suppression("\\[ERROR\\] \\[MY-[0-9]+\\] \\[InnoDB\\] Submit a detailed bug report");
+call mtr.add_suppression("\\[ERROR\\] \\[MY-[0-9]+\\] \\[InnoDB\\] Assertion failure: btr0btr.cc");
+call mtr.add_suppression("Attempting backtrace");
+SET GLOBAL innodb_monitor_enable = 'index_page_reorg_attempts';
+SET GLOBAL innodb_monitor_enable = 'index_page_reorg_successful';
+CREATE TABLE t1 (id INT PRIMARY KEY, c VARCHAR(200))
+ENGINE=InnoDB CHARSET latin1 ROW_FORMAT=DYNAMIC;
+CREATE TABLE t2 (id INT PRIMARY KEY, c VARCHAR(200))
+ENGINE=InnoDB CHARSET latin1 ROW_FORMAT=COMPRESSED KEY_BLOCK_SIZE=8;
+INSERT INTO t1 WITH RECURSIVE seq(n) AS
+(SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100)
+SELECT n, REPEAT('a', 100) FROM seq;
+INSERT INTO t2 SELECT * FROM t1;
+# Write the pages to disk, then keep them dirty in the buffer pool,
+# so that recovery has to apply the reorganizations to the old pages.
+SET GLOBAL innodb_buf_flush_list_now = ON;
+SET GLOBAL innodb_page_cleaner_disabled_debug = ON;
+# Log the compressed page reorganizations as MLOG_ZIP_PAGE_REORGANIZE.
+SET GLOBAL innodb_log_compressed_pages = OFF;
+# Growing every record makes the page run out of contiguous free space,
+# so the updates have to reorganize the pages to reuse the garbage.
+UPDATE t1 SET c = REPEAT('b', 120);
+UPDATE t2 SET c = REPEAT('b', 120);
+INSERT INTO t1 VALUES (101, REPEAT('c', 50));
+INSERT INTO t2 VALUES (101, REPEAT('c', 50));
+# Both pages were reorganized.
+include/assert.inc [The uncompressed page was reorganized]
+include/assert.inc [The compressed page was reorganized]
+# Crash and recover.
+# Kill and restart
+CHECK TABLE t1, t2;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+test.t2	check	status	OK
+SELECT COUNT(*), SUM(LENGTH(c)), COUNT(DISTINCT c) FROM t1;
+COUNT(*)	SUM(LENGTH(c))	COUNT(DISTINCT c)
+101	12050	2
+SELECT COUNT(*), SUM(LENGTH(c)), COUNT(DISTINCT c) FROM t2;
+COUNT(*)	SUM(LENGTH(c))	COUNT(DISTINCT c)
+101	12050	2
+# A size mismatch after reorganization must stop the server.
+UPDATE t1 SET c = REPEAT('a', 100);
+SET SESSION debug = '+d,btr_page_reorganize_size_mismatch';
+UPDATE t1 SET c = REPEAT('d', 120);
+ERROR HY000: Lost connection to MySQL server during query
+# restart
+Pattern "Page old data size" found
+# Recovery sees none of the unlogged reorganization.
+CHECK TABLE t1;
+Table	Op	Msg_type	Msg_text
+test.t1	check	status	OK
+SELECT COUNT(*), SUM(LENGTH(c)), COUNT(DISTINCT c) FROM t1;
+COUNT(*)	SUM(LENGTH(c))	COUNT(DISTINCT c)
+101	10100	1
+DROP TABLE t1, t2;

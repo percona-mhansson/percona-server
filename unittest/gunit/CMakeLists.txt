@@ -182,6 +182,7 @@ SET(TESTS
   sql_string
   stl_alloc
   stream_cipher
+  strings_misc
   strings_skip_trailing
   strings_strnxfrm
   strings_utf8
@@ -472,6 +473,18 @@ MYSQL_ADD_EXECUTABLE(rpl_event_ctx-t rpl_event_ctx-t.cc
   LINK_LIBRARIES rpl_event_ctx_lib gunit_small
 )
 
+# Bug#39740347: regression test for the FIDO client assertion-challenge
+# parser. Built only when the FIDO client authentication plugin is built
+# (the parser and libfido2 are otherwise absent).
+IF(WITH_AUTHENTICATION_CLIENT_PLUGINS AND TARGET ext::fido)
+  MYSQL_ADD_EXECUTABLE(fido_challenge_parse-t fido_challenge_parse-t.cc
+    ${CMAKE_SOURCE_DIR}/libmysql/authentication_fido/fido_assertion.cc
+    INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/libmysql/authentication_fido
+    LINK_LIBRARIES gunit_small ext::fido
+    ADD_TEST fido_challenge_parse
+  )
+ENDIF()
+
 ADD_SUBDIRECTORY(ddl_rewriter)
 ADD_SUBDIRECTORY(innodb)
 ADD_SUBDIRECTORY(keyring)
@@ -488,3 +501,4 @@ ADD_SUBDIRECTORY(memory)
 ADD_SUBDIRECTORY(containers)
 ADD_SUBDIRECTORY(locks)
 ADD_SUBDIRECTORY(changestreams)
+ADD_SUBDIRECTORY(fido_client)

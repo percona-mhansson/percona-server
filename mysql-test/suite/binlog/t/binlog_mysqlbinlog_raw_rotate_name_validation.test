@@ -1,0 +1,83 @@
+# ==== Purpose ====
+#
+# Verify that mysqlbinlog --raw, when reading from a remote server,
+# rejects a Rotate event whose next-log file name is not a plain base
+# name (for example, one that contains a directory separator), instead
+# of using that name to construct a local raw output file path.
+#
+# ==== Requirements ====
+#
+# R1. In raw remote mode, when a Rotate event carries a next-log file
+#     name that contains a directory component, mysqlbinlog must reject
+#     it with an error and exit with a non-zero status, rather than
+#     opening an output file at the name taken from the event.
+#
+# ==== Implementation ====
+#
+# 1. Disable binary log checksums so the Rotate event can be edited in
+#    place on disk without having to recompute a checksum.
+# 2. Produce a completed binary log that ends with a real Rotate event
+#    naming the next binary log.
+# 3. Patch that Rotate event on disk, turning a character of the next
+#    log name into a directory separator so the name is no longer a
+#    plain base name. The length is preserved, so no other field or
+#    offset changes.
+# 4. Read the completed log from the server with
+#    mysqlbinlog --raw --read-from-remote-server and assert that the
+#    client rejects the malformed name with the dedicated error message
+#    and returns a non-zero status. Matching the message (not just the
+#    status) is what makes this test specific to the validation: without
+#    it the same bad name would instead fail later when the output file
+#    could not be created.
+
+--source include/have_log_bin.inc
+
+SET @saved_binlog_checksum = @@GLOBAL.binlog_checksum;
+SET GLOBAL binlog_checksum = NONE;
+RESET MASTER;
+
+CREATE TABLE t1 (a INT);
+INSERT INTO t1 VALUES (1);
+
+--echo # Seal the first binary log so it ends with a real Rotate event.
+--source include/save_binlog_position.inc
+--let $first_log_name = $binlog_file
+--let $first_log_path = $binlog_fullpath
+FLUSH BINARY LOGS;
+--source include/save_binlog_position.inc
+--let $next_log_name = $binlog_file
+
+--echo # Turn the next-log name in the Rotate event into a non-base name.
+# Environment names must not clash with the mysqltest variables above:
+# mysqltest matches variable names case-insensitively, so an env name that
+# differs only in case would read back empty.
+--let ROTATE_PATCH_PATH = $first_log_path
+--let ROTATE_PATCH_NAME = $next_log_name
+perl;
+  my $path = $ENV{'ROTATE_PATCH_PATH'};
+  my $good = $ENV{'ROTATE_PATCH_NAME'};
+  (my $bad = $good) =~ s/\./\//;
+  die "log name '$good' has no '.' to replace" if $bad eq $good;
+  local $/;
+  open(my $fh, '<:raw', $path) or die "open read $path: $!";
+  my $data = <$fh>;
+  close($fh);
+  my $count = () = ($data =~ /\Q$good\E/g);
+  die "expected exactly one '$good' in $path, found $count" unless $count == 1;
+  $data =~ s/\Q$good\E/$bad/;
+  open($fh, '>:raw', $path) or die "open write $path: $!";
+  print $fh $data;
+  close($fh);
+EOF
+
+--echo # mysqlbinlog --raw must reject the malformed Rotate name.
+--let $assert_command = $MYSQL_BINLOG --raw --read-from-remote-server --to-last-log --user=root --host=127.0.0.1 --port=$MASTER_MYPORT --result-file=$MYSQL_TMP_DIR/ $first_log_name 2>&1
+--let $assert_regex = ERROR: Invalid log file name in rotate event\.
+--let $assert_status = 1
+--source include/assert_command_output.inc
+
+--echo # Clean up.
+--remove_files_wildcard $MYSQL_TMP_DIR $first_log_name
+DROP TABLE t1;
+RESET MASTER;
+SET GLOBAL binlog_checksum = @saved_binlog_checksum;

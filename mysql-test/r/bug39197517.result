@@ -1,0 +1,27 @@
+#
+# Bug#39197517: Signal 6 during Multi-join SELECT in
+#               TableScanIterator::Init()
+#
+# An internal InnoDB temporary table whose record is larger than
+# MAX_RECORD_BUFFER_SIZE (128KB) must not get a record buffer.
+# Before the fix, set_record_buffer() called std::clamp() with
+# lo > hi, which aborts in builds with _GLIBCXX_ASSERTIONS.
+#
+INSERT INTO w1 (id, c0, c119) VALUES (1,'a','z'),(2,'b','y'),(3,'c','x'),(4,'d','w');
+INSERT INTO w1 (id) SELECT id + 4 FROM w1;
+INSERT INTO w1 (id) SELECT id + 8 FROM w1;
+INSERT INTO w1 (id) SELECT id + 16 FROM w1;
+INSERT INTO w2 (id, c0) SELECT id, c0 FROM w1;
+INSERT INTO w3 (id, c119) SELECT id, c119 FROM w1;
+ANALYZE TABLE w1, w2, w3;
+SET @saved_big_tables = @@big_tables;
+SET big_tables = 1;
+COUNT(*)	SUM(LENGTH(`w1-c0`))	SUM(LENGTH(`w3-c119`))
+32	4	4
+k	w1-c0	w2-c0	w3-c119
+1	a	a	z
+2	b	b	y
+3	c	c	x
+4	d	d	w
+SET big_tables = @saved_big_tables;
+DROP TABLE w1, w2, w3;

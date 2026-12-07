@@ -1,0 +1,41 @@
+include/master-slave.inc
+Warnings:
+Note	####	Sending passwords in plain text without SSL/TLS is extremely insecure.
+Note	####	Storing MySQL user name or password information in the connection metadata repository is not secure and is therefore not recommended. Please consider using the USER and PASSWORD connection options for START REPLICA; see the 'START REPLICA Syntax' in the MySQL Manual for more information.
+[connection master]
+#
+# 1. Run the applier with two workers, so that the worker info
+#    records are stored and the next START REPLICA runs the
+#    MTA recovery.
+[connection slave]
+include/stop_slave_sql.inc
+SET @save_replica_parallel_workers = @@global.replica_parallel_workers;
+SET @@global.replica_parallel_workers = 2;
+include/start_slave_sql.inc
+[connection master]
+CREATE TABLE t1 (c1 INT PRIMARY KEY);
+INSERT INTO t1 VALUES (1), (2), (3);
+include/sync_slave_sql_with_master.inc
+include/stop_slave_sql.inc
+include/assert.inc [The worker info table has one record per worker]
+#
+# 2. Store a checkpoint group bitmap that is larger than the bitmap
+#    used by the MTA recovery (65535 bytes, allocated as 65536 bytes).
+#    A BLOB holds at most 65535 bytes, so the column is widened first.
+call mtr.add_suppression("Error reading replica worker configuration");
+call mtr.add_suppression("Error creating applier metadata: Failed to initialize the worker info structure");
+ALTER TABLE mysql.slave_worker_info MODIFY Checkpoint_group_bitmap LONGBLOB NOT NULL;
+UPDATE mysql.slave_worker_info SET Checkpoint_group_size = WORKER_ID3WORKER_ID072, Checkpoint_group_bitmap = REPEAT('x', WORKER_ID3WORKER_ID072) WHERE Id = WORKER_ID;
+#
+# 3. START REPLICA must reject the record instead of copying it.
+START REPLICA SQL_THREAD;
+ERROR HY000: Could not initialize connection metadata structure; more error messages can be found in the MySQL error log
+#
+# 4. Clean up.
+UPDATE mysql.slave_worker_info SET Checkpoint_group_size = @save_size, Checkpoint_group_bitmap = @save_bitmap WHERE Id = WORKER_ID;
+ALTER TABLE mysql.slave_worker_info MODIFY Checkpoint_group_bitmap BLOB NOT NULL;
+SET @@global.replica_parallel_workers = @save_replica_parallel_workers;
+include/start_slave_sql.inc
+[connection master]
+DROP TABLE t1;
+include/rpl_end.inc

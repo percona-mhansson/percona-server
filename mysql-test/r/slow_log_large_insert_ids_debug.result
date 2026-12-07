@@ -1,0 +1,21 @@
+#
+# The slow query log must not overflow its buffer when it writes
+# 20-character last_insert_id and insert_id values in the SET line
+# before a statement. The slow_log_large_insert_ids debug point
+# replaces them with LLONG_MIN for every statement logged.
+#
+SET @save_slow_query_log_file = @@global.slow_query_log_file;
+SET @save_slow_query_log = @@global.slow_query_log;
+SET @save_log_output = @@global.log_output;
+SET @save_long_query_time = @@session.long_query_time;
+SET GLOBAL slow_query_log_file = 'MYSQLTEST_VARDIR/tmp/slow_log_large_insert_ids.log';
+SET GLOBAL log_output = 'FILE';
+SET GLOBAL slow_query_log = ON;
+SET SESSION long_query_time = 0;
+SET SESSION debug = '+d,slow_log_large_insert_ids';
+SET SESSION long_query_time = @save_long_query_time;
+SET GLOBAL slow_query_log = @save_slow_query_log;
+SET GLOBAL log_output = @save_log_output;
+SET GLOBAL slow_query_log_file = @save_slow_query_log_file;
+include/assert_grep.inc [The SET line is logged in full with 20-character values]
+SET SESSION debug = '-d,slow_log_large_insert_ids';

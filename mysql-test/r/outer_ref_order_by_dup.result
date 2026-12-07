@@ -1,0 +1,47 @@
+#
+# Bug#39603658: MySQL server 9.7.0 crashes
+#              around Query_expression::ExecuteIteratorQuery
+#
+CREATE TABLE t1 (a INT, b INT);
+INSERT INTO t1 VALUES (1, 10), (2, 20), (2, 30), (3, 40);
+# Many repeated outer references in the ORDER BY of a correlated set
+# operation must reuse one hidden item in the outer query block
+# instead of overflowing its base_ref_items array.
+# 301 x "b" in the global ORDER BY of the UNION
+SELECT a, b,
+(SELECT 1 AS x UNION SELECT 2 ORDER BY b, b, ..., b, x DESC LIMIT 1) AS s
+FROM t1 GROUP BY a, b ORDER BY a, b;
+a	b	s
+1	10	2
+2	20	2
+2	30	2
+3	40	2
+# Same, with the outer column also referenced inside the UNION
+# members, so the reused reference must yield per-group values.
+SELECT a, b,
+(SELECT b + 1 AS x UNION SELECT b + 2 ORDER BY b, b, ..., b, x DESC
+LIMIT 1) AS s
+FROM t1 GROUP BY a, b ORDER BY a, b;
+a	b	s
+1	10	12
+2	20	22
+2	30	32
+3	40	42
+# Prepared statement, executed twice
+PREPARE ps FROM 'SELECT a, b,
+       (SELECT 1 AS x UNION SELECT 2 ORDER BY b, b, ..., b, x DESC LIMIT 1) AS s
+FROM t1 GROUP BY a, b ORDER BY a, b';
+EXECUTE ps;
+a	b	s
+1	10	2
+2	20	2
+2	30	2
+3	40	2
+EXECUTE ps;
+a	b	s
+1	10	2
+2	20	2
+2	30	2
+3	40	2
+DEALLOCATE PREPARE ps;
+DROP TABLE t1;

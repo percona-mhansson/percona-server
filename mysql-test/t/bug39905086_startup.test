@@ -1,0 +1,33 @@
+# Bug#39905086
+#
+# mysql.component can already hold a URN written before the qualifier
+# check existed. Startup must skip that URN instead of resolving
+# dynamic_loader_scheme_file.mysql_minimal_chassis and dlopening the
+# path after ://.
+
+--source include/have_component_test_sys_var_service.inc
+
+--let $plugin_dir = `SELECT @@global.plugin_dir`
+--let $outside = $MYSQLTEST_VARDIR/tmp/bug39905086_start
+--copy_file $plugin_dir/component_test_sys_var_service.so $outside.so
+
+--disable_query_log
+--eval INSERT INTO mysql.component (component_group_id, component_urn) VALUES (900001, 'file.mysql_minimal_chassis://$outside')
+--enable_query_log
+
+CALL mtr.add_suppression("Cannot acquire scheme load service implementation");
+
+--let $do_not_echo_parameters = 1
+--source include/restart_mysqld.inc
+
+--echo # Persisted qualified URN must not load the outside library.
+--error ER_UNKNOWN_SYSTEM_VARIABLE
+SELECT @@global.test_component.int_sys_var;
+
+--disable_query_log
+DELETE FROM mysql.component WHERE component_group_id = 900001;
+--enable_query_log
+--remove_file $outside.so
+
+--let $do_not_echo_parameters = 1
+--source include/restart_mysqld.inc

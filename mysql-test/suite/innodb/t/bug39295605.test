@@ -1,0 +1,295 @@
+# Bug#39295605 InnoDB: offsets read from an imported page are not validated.
+#
+# Corrupt checksum-repaired copies of a transportable tablespace.
+# Unfixed import follows the bad pointer or the bad field span.
+# Fixed import rejects those pages.
+#
+# A next offset exactly equal to PAGE_HEAP_TOP is valid. A record with no
+# data bytes, here a secondary index entry ('', NULL), has its origin at
+# PAGE_HEAP_TOP when it is the last record allocated on the page. The
+# valid import cases cover it in COMPACT and REDUNDANT formats. Without
+# the post-push fix (mysql/mysql-server@bc8bc32d6ea) a Debug server
+# asserts in page_rec_get_next_low() on the first SELECT.
+
+# Redundant field end offsets and compact field lengths store at most
+# 14 bits (0x3FFF). The field_past and len_past spans below end past the
+# page data only with pages of at most 16k.
+--source include/have_innodb_max_16k.inc
+
+let $MYSQLD_DATADIR = `SELECT @@datadir`;
+let $PAGE_SIZE = `SELECT @@innodb_page_size`;
+
+--write_file $MYSQL_TMP_DIR/bug39295605_corrupt.pl
+use strict;
+use warnings;
+my ($path, $page_size, $mode) = @ARGV;
+die "usage: corrupt.pl ibd page_size mode\n" if !$path || !$page_size || !$mode;
+
+open my $fh, '+<:raw', $path or die "open $path: $!";
+my $marker = 'BUG39295605MARKER';
+my $page_no = 0;
+my $page;
+while (1) {
+  my $n = read($fh, $page, $page_size);
+  die "read: $!" if !defined $n;
+  last if $n == 0;
+  die "short page $page_no size $n" if $n != $page_size;
+  last if index($page, $marker) >= 0;
+  $page_no++;
+  undef $page;
+}
+die "marker not found in $path" if !defined $page || index($page, $marker) < 0;
+
+sub u16_at {
+  my ($buf, $off) = @_;
+  return unpack('n', substr($buf, $off, 2));
+}
+sub put_u16 {
+  my ($buf, $off, $val) = @_;
+  substr($_[0], $off, 2, pack('n', $val & 0xFFFF));
+}
+
+my $n_heap = u16_at($page, 42);
+my $comp = ($n_heap & 0x8000) ? 1 : 0;
+my $infimum = $comp ? 99 : 101;
+my $type = u16_at($page, 24);
+die "page $page_no type $type is not FIL_PAGE_INDEX" if $type != 17855;
+
+sub next_target {
+  my ($buf, $rec_off) = @_;
+  my $fv = u16_at($buf, $rec_off - 2);
+  if ($comp) {
+    return ($rec_off + $fv) % $page_size;
+  }
+  return $fv;
+}
+sub set_next {
+  my ($buf, $rec_off, $target) = @_;
+  if (!$comp) {
+    put_u16($_[0], $rec_off - 2, $target);
+    return;
+  }
+  my $fv = ($target - $rec_off) & 0xFFFF;
+  put_u16($_[0], $rec_off - 2, $fv);
+}
+
+my $user = next_target($page, $infimum);
+die "user record offset $user is not on the page" if $user < 116 || $user >= $page_size;
+
+if ($mode eq 'next65535') {
+  die "next65535 is a redundant absolute offset" if $comp;
+  put_u16($page, $infimum - 2, 0xFFFF);
+} elsif ($mode eq 'field_past') {
+  die "field_past needs redundant 2-byte offsets" if $comp;
+  my $n_fields = (u16_at($page, $user - 4) & 0x7FE) >> 1;
+  my $one_byte = ord(substr($page, $user - 3, 1)) & 1;
+  die "expected 2-byte offsets, n_fields=$n_fields one_byte=$one_byte"
+    if $one_byte || $n_fields < 1;
+  my $last = $n_fields - 1;
+  my $pos = $user - (6 + 2 * $last + 2);
+  # End offset with neither the SQL-NULL nor the external bit set.
+  put_u16($page, $pos, 0x3FFF);
+} elsif ($mode eq 'cycle') {
+  my $user2 = next_target($page, $user);
+  die "cycle needs two user records, second offset $user2" if $user2 == $user;
+  set_next($page, $user2, $user);
+} elsif ($mode eq 'status_node') {
+  die "status_node needs a compact page" if !$comp;
+  my $b = ord(substr($page, $user - 3, 1));
+  # REC_STATUS_NODE_PTR is 1, stored in the low 3 bits.
+  substr($page, $user - 3, 1, chr(($b & ~0x7) | 1));
+} elsif ($mode eq 'len_past') {
+  die "len_past needs a compact page" if !$comp;
+  # First variable-length field, no null bitmap: the length byte sits
+  # immediately before the 5-byte compact header.
+  substr($page, $user - 6, 1, chr(0xFF));
+} elsif ($mode eq 'infimum_status') {
+  die "infimum_status needs a compact page" if !$comp;
+  my $b = ord(substr($page, $infimum - 3, 1));
+  # REC_STATUS_ORDINARY is 0. Compact infimum must be REC_STATUS_INFIMUM.
+  substr($page, $infimum - 3, 1, chr($b & ~0x7));
+} else {
+  die "unknown mode $mode";
+}
+
+seek($fh, $page_no * $page_size, 0) or die "seek: $!";
+print $fh $page or die "write: $!";
+close $fh or die "close: $!";
+EOF
+
+--echo # Valid redundant import.
+CREATE TABLE t_ok (
+  id INT PRIMARY KEY,
+  c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=REDUNDANT;
+INSERT INTO t_ok VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_ok FOR EXPORT;
+--copy_file $MYSQLD_DATADIR/test/t_ok.ibd $MYSQL_TMP_DIR/t_ok.ibd
+--copy_file $MYSQLD_DATADIR/test/t_ok.cfg $MYSQL_TMP_DIR/t_ok.cfg
+UNLOCK TABLES;
+ALTER TABLE t_ok DISCARD TABLESPACE;
+--copy_file $MYSQL_TMP_DIR/t_ok.ibd $MYSQLD_DATADIR/test/t_ok.ibd
+--copy_file $MYSQL_TMP_DIR/t_ok.cfg $MYSQLD_DATADIR/test/t_ok.cfg
+ALTER TABLE t_ok IMPORT TABLESPACE;
+SELECT * FROM t_ok;
+DROP TABLE t_ok;
+
+let $i = 2;
+while ($i) {
+  if ($i == 2) {
+    let $row_format = COMPACT;
+  }
+  if ($i == 1) {
+    let $row_format = REDUNDANT;
+  }
+  --echo # Valid $row_format import, a record origin equals PAGE_HEAP_TOP.
+  eval CREATE TABLE t_heap_top (
+    pk VARCHAR(10) PRIMARY KEY,
+    c VARCHAR(10) NULL,
+    KEY (c)
+  ) ENGINE=InnoDB ROW_FORMAT=$row_format;
+  INSERT INTO t_heap_top VALUES ('', NULL);
+  SELECT LENGTH(pk), c FROM t_heap_top FORCE INDEX (c);
+  FLUSH TABLES t_heap_top FOR EXPORT;
+  --copy_file $MYSQLD_DATADIR/test/t_heap_top.ibd $MYSQL_TMP_DIR/t_heap_top.ibd
+  --copy_file $MYSQLD_DATADIR/test/t_heap_top.cfg $MYSQL_TMP_DIR/t_heap_top.cfg
+  UNLOCK TABLES;
+  ALTER TABLE t_heap_top DISCARD TABLESPACE;
+  --move_file $MYSQL_TMP_DIR/t_heap_top.ibd $MYSQLD_DATADIR/test/t_heap_top.ibd
+  --move_file $MYSQL_TMP_DIR/t_heap_top.cfg $MYSQLD_DATADIR/test/t_heap_top.cfg
+  ALTER TABLE t_heap_top IMPORT TABLESPACE;
+  SELECT LENGTH(pk), c FROM t_heap_top FORCE INDEX (c);
+  CHECK TABLE t_heap_top;
+  DROP TABLE t_heap_top;
+  dec $i;
+}
+
+--echo # Redundant next-record offset past the page.
+CREATE TABLE t_next (
+  id INT PRIMARY KEY,
+  c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=REDUNDANT;
+INSERT INTO t_next VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_next FOR EXPORT;
+--copy_file $MYSQLD_DATADIR/test/t_next.ibd $MYSQL_TMP_DIR/t_next.ibd
+--copy_file $MYSQLD_DATADIR/test/t_next.cfg $MYSQL_TMP_DIR/t_next.cfg
+UNLOCK TABLES;
+--exec perl $MYSQL_TMP_DIR/bug39295605_corrupt.pl $MYSQL_TMP_DIR/t_next.ibd $PAGE_SIZE next65535
+--exec $INNOCHECKSUM --no-check --write=crc32 $MYSQL_TMP_DIR/t_next.ibd
+ALTER TABLE t_next DISCARD TABLESPACE;
+--copy_file $MYSQL_TMP_DIR/t_next.ibd $MYSQLD_DATADIR/test/t_next.ibd
+--copy_file $MYSQL_TMP_DIR/t_next.cfg $MYSQLD_DATADIR/test/t_next.cfg
+--error ER_INTERNAL_ERROR
+ALTER TABLE t_next IMPORT TABLESPACE;
+DROP TABLE t_next;
+--remove_files_wildcard $MYSQLD_DATADIR/test t_next.ibd
+--remove_files_wildcard $MYSQLD_DATADIR/test t_next.cfg
+
+--echo # Redundant field end offset past the page. Next links stay valid.
+CREATE TABLE t_field (
+  id INT PRIMARY KEY,
+  c VARCHAR(300) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=REDUNDANT;
+INSERT INTO t_field VALUES (1, CONCAT(REPEAT('x', 200), 'BUG39295605MARKER'));
+FLUSH TABLES t_field FOR EXPORT;
+--copy_file $MYSQLD_DATADIR/test/t_field.ibd $MYSQL_TMP_DIR/t_field.ibd
+--copy_file $MYSQLD_DATADIR/test/t_field.cfg $MYSQL_TMP_DIR/t_field.cfg
+UNLOCK TABLES;
+--exec perl $MYSQL_TMP_DIR/bug39295605_corrupt.pl $MYSQL_TMP_DIR/t_field.ibd $PAGE_SIZE field_past
+--exec $INNOCHECKSUM --no-check --write=crc32 $MYSQL_TMP_DIR/t_field.ibd
+ALTER TABLE t_field DISCARD TABLESPACE;
+--copy_file $MYSQL_TMP_DIR/t_field.ibd $MYSQLD_DATADIR/test/t_field.ibd
+--copy_file $MYSQL_TMP_DIR/t_field.cfg $MYSQLD_DATADIR/test/t_field.cfg
+--error ER_INTERNAL_ERROR
+ALTER TABLE t_field IMPORT TABLESPACE;
+DROP TABLE t_field;
+--remove_files_wildcard $MYSQLD_DATADIR/test t_field.ibd
+--remove_files_wildcard $MYSQLD_DATADIR/test t_field.cfg
+
+--echo # Compact record cycle.
+CREATE TABLE t_cycle (
+  id INT PRIMARY KEY,
+  c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_cycle VALUES (1, 'BUG39295605MARKER'), (2, 'other');
+FLUSH TABLES t_cycle FOR EXPORT;
+--copy_file $MYSQLD_DATADIR/test/t_cycle.ibd $MYSQL_TMP_DIR/t_cycle.ibd
+--copy_file $MYSQLD_DATADIR/test/t_cycle.cfg $MYSQL_TMP_DIR/t_cycle.cfg
+UNLOCK TABLES;
+--exec perl $MYSQL_TMP_DIR/bug39295605_corrupt.pl $MYSQL_TMP_DIR/t_cycle.ibd $PAGE_SIZE cycle
+--exec $INNOCHECKSUM --no-check --write=crc32 $MYSQL_TMP_DIR/t_cycle.ibd
+ALTER TABLE t_cycle DISCARD TABLESPACE;
+--copy_file $MYSQL_TMP_DIR/t_cycle.ibd $MYSQLD_DATADIR/test/t_cycle.ibd
+--copy_file $MYSQL_TMP_DIR/t_cycle.cfg $MYSQLD_DATADIR/test/t_cycle.cfg
+--error ER_INTERNAL_ERROR
+ALTER TABLE t_cycle IMPORT TABLESPACE;
+DROP TABLE t_cycle;
+--remove_files_wildcard $MYSQLD_DATADIR/test t_cycle.ibd
+--remove_files_wildcard $MYSQLD_DATADIR/test t_cycle.cfg
+
+--echo # Compact leaf record status changed to a node pointer.
+CREATE TABLE t_status (
+  id INT PRIMARY KEY,
+  c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_status VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_status FOR EXPORT;
+--copy_file $MYSQLD_DATADIR/test/t_status.ibd $MYSQL_TMP_DIR/t_status.ibd
+--copy_file $MYSQLD_DATADIR/test/t_status.cfg $MYSQL_TMP_DIR/t_status.cfg
+UNLOCK TABLES;
+--exec perl $MYSQL_TMP_DIR/bug39295605_corrupt.pl $MYSQL_TMP_DIR/t_status.ibd $PAGE_SIZE status_node
+--exec $INNOCHECKSUM --no-check --write=crc32 $MYSQL_TMP_DIR/t_status.ibd
+ALTER TABLE t_status DISCARD TABLESPACE;
+--copy_file $MYSQL_TMP_DIR/t_status.ibd $MYSQLD_DATADIR/test/t_status.ibd
+--copy_file $MYSQL_TMP_DIR/t_status.cfg $MYSQLD_DATADIR/test/t_status.cfg
+--error ER_INTERNAL_ERROR
+ALTER TABLE t_status IMPORT TABLESPACE;
+DROP TABLE t_status;
+--remove_files_wildcard $MYSQLD_DATADIR/test t_status.ibd
+--remove_files_wildcard $MYSQLD_DATADIR/test t_status.cfg
+
+--echo # Compact variable-length field claims bytes past the page.
+CREATE TABLE t_len (
+  id INT PRIMARY KEY,
+  c VARCHAR(300) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_len VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_len FOR EXPORT;
+--copy_file $MYSQLD_DATADIR/test/t_len.ibd $MYSQL_TMP_DIR/t_len.ibd
+--copy_file $MYSQLD_DATADIR/test/t_len.cfg $MYSQL_TMP_DIR/t_len.cfg
+UNLOCK TABLES;
+--exec perl $MYSQL_TMP_DIR/bug39295605_corrupt.pl $MYSQL_TMP_DIR/t_len.ibd $PAGE_SIZE len_past
+--exec $INNOCHECKSUM --no-check --write=crc32 $MYSQL_TMP_DIR/t_len.ibd
+ALTER TABLE t_len DISCARD TABLESPACE;
+--copy_file $MYSQL_TMP_DIR/t_len.ibd $MYSQLD_DATADIR/test/t_len.ibd
+--copy_file $MYSQL_TMP_DIR/t_len.cfg $MYSQLD_DATADIR/test/t_len.cfg
+--error ER_INTERNAL_ERROR
+ALTER TABLE t_len IMPORT TABLESPACE;
+DROP TABLE t_len;
+--remove_files_wildcard $MYSQLD_DATADIR/test t_len.ibd
+--remove_files_wildcard $MYSQLD_DATADIR/test t_len.cfg
+
+--echo # Compact infimum status is not REC_STATUS_INFIMUM.
+CREATE TABLE t_inf (
+  id INT PRIMARY KEY,
+  c VARCHAR(64) NOT NULL
+) ENGINE=InnoDB ROW_FORMAT=COMPACT;
+INSERT INTO t_inf VALUES (1, 'BUG39295605MARKER');
+FLUSH TABLES t_inf FOR EXPORT;
+--copy_file $MYSQLD_DATADIR/test/t_inf.ibd $MYSQL_TMP_DIR/t_inf.ibd
+--copy_file $MYSQLD_DATADIR/test/t_inf.cfg $MYSQL_TMP_DIR/t_inf.cfg
+UNLOCK TABLES;
+--exec perl $MYSQL_TMP_DIR/bug39295605_corrupt.pl $MYSQL_TMP_DIR/t_inf.ibd $PAGE_SIZE infimum_status
+--exec $INNOCHECKSUM --no-check --write=crc32 $MYSQL_TMP_DIR/t_inf.ibd
+ALTER TABLE t_inf DISCARD TABLESPACE;
+--copy_file $MYSQL_TMP_DIR/t_inf.ibd $MYSQLD_DATADIR/test/t_inf.ibd
+--copy_file $MYSQL_TMP_DIR/t_inf.cfg $MYSQLD_DATADIR/test/t_inf.cfg
+--error ER_INTERNAL_ERROR
+ALTER TABLE t_inf IMPORT TABLESPACE;
+DROP TABLE t_inf;
+--remove_files_wildcard $MYSQLD_DATADIR/test t_inf.ibd
+--remove_files_wildcard $MYSQLD_DATADIR/test t_inf.cfg
+
+--remove_files_wildcard $MYSQL_TMP_DIR t_*.ibd
+--remove_files_wildcard $MYSQL_TMP_DIR t_*.cfg
+--remove_file $MYSQL_TMP_DIR/bug39295605_corrupt.pl

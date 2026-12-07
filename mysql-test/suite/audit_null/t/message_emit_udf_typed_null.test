@@ -1,0 +1,52 @@
+--source include/no_ps_protocol.inc
+--source include/have_null_audit_plugin.inc
+
+--echo #
+--echo # Bug#39633136: Crash (SIGSEGV) in audit_api_message_emit_udf on typed
+--echo #               NULL numeric value (component_audit_api_message_emit)
+--echo #
+
+--replace_regex /\.dll/.so/
+eval INSTALL PLUGIN null_audit SONAME '$AUDIT_NULL';
+INSTALL COMPONENT "file://component_audit_api_message_emit";
+
+--echo # A typed NULL numeric value is emitted as a NULL string value.
+SET @@null_audit_event_order_check = 'MYSQL_AUDIT_COMMAND_START;command_id="3";;'
+                                     'MYSQL_AUDIT_PARSE_PREPARSE;;;'
+                                     'MYSQL_AUDIT_PARSE_POSTPARSE;;;'
+                                     'MYSQL_AUDIT_GENERAL_LOG;;;'
+                                     'MYSQL_AUDIT_QUERY_START;sql_command_id="0";;'
+                                     'MYSQL_AUDIT_MESSAGE_USER;component="component_text" producer="producer_text" message="message_text" key[0]="key1" value[0]=null;;'
+                                     'MYSQL_AUDIT_QUERY_STATUS_END;sql_command_id="0";;'
+                                     'MYSQL_AUDIT_GENERAL_RESULT;;;'
+                                     'MYSQL_AUDIT_GENERAL_STATUS;;;'
+                                     'MYSQL_AUDIT_COMMAND_END;command_id="3";;';
+
+SELECT audit_api_message_emit_udf('component_text', 'producer_text',
+                                  'message_text',
+                                  'key1', CAST(NULL AS SIGNED));
+SELECT @@null_audit_event_order_check;
+
+--echo # Typed NULL numeric values mixed with other value types.
+SET @@null_audit_event_order_check = 'MYSQL_AUDIT_COMMAND_START;command_id="3";;'
+                                     'MYSQL_AUDIT_PARSE_PREPARSE;;;'
+                                     'MYSQL_AUDIT_PARSE_POSTPARSE;;;'
+                                     'MYSQL_AUDIT_GENERAL_LOG;;;'
+                                     'MYSQL_AUDIT_QUERY_START;sql_command_id="0";;'
+                                     'MYSQL_AUDIT_MESSAGE_USER;component="component_text" producer="producer_text" message="message_text" key[0]="key1" value[0]="value1" key[1]="key2" value[1]=123 key[2]="key3" value[2]=null key[3]="key4" value[3]=null key[4]="key5" value[4]=null;;'
+                                     'MYSQL_AUDIT_QUERY_STATUS_END;sql_command_id="0";;'
+                                     'MYSQL_AUDIT_GENERAL_RESULT;;;'
+                                     'MYSQL_AUDIT_GENERAL_STATUS;;;'
+                                     'MYSQL_AUDIT_COMMAND_END;command_id="3";;';
+
+SELECT audit_api_message_emit_udf('component_text', 'producer_text',
+                                  'message_text',
+                                  'key1', 'value1',
+                                  'key2', 123,
+                                  'key3', NULL,
+                                  'key4', CAST(NULL AS SIGNED),
+                                  'key5', CAST(NULL AS UNSIGNED));
+SELECT @@null_audit_event_order_check;
+
+UNINSTALL COMPONENT "file://component_audit_api_message_emit";
+UNINSTALL PLUGIN null_audit;

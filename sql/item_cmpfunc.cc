@@ -262,6 +262,9 @@ static bool get_histogram_selectivity(THD *thd, const Field *field, Item **args,
   create_scalar_predicate().
 */
 Item_bool_func *Linear_comp_creator::create(Item *a, Item *b) const {
+  uchar buff[STACK_BUFF_ALLOC];
+  if (check_stack_overrun(current_thd, STACK_MIN_SIZE * 4, buff))
+    return nullptr;
   /*
     Test if the arguments are row constructors and thus can be flattened into
     a list of ANDs or ORs.
@@ -273,8 +276,11 @@ Item_bool_func *Linear_comp_creator::create(Item *a, Item *b) const {
     }
     assert(a->cols() > 1);
     List<Item> list;
-    for (uint i = 0; i < a->cols(); ++i)
-      list.push_back(create(a->element_index(i), b->element_index(i)));
+    for (uint i = 0; i < a->cols(); ++i) {
+      Item_bool_func *item = create(a->element_index(i), b->element_index(i));
+      if (item == nullptr) return nullptr;
+      list.push_back(item);
+    }
     return combine(list);
   }
   return create_scalar_predicate(a, b);
@@ -4581,8 +4587,12 @@ cmp_item *cmp_item::new_comparator(THD *thd, Item_result result_type,
       return new (*THR_MALLOC) cmp_item_int;
     case REAL_RESULT:
       return new (*THR_MALLOC) cmp_item_real;
-    case ROW_RESULT:
-      return new (*THR_MALLOC) cmp_item_row(thd, item);
+    case ROW_RESULT: {
+      cmp_item_row *row_cmp = new (*THR_MALLOC) cmp_item_row(thd, item);
+      // The constructor cannot report failure, e.g. a stack overrun.
+      if (row_cmp == nullptr || thd->is_error()) return nullptr;
+      return row_cmp;
+    }
     case DECIMAL_RESULT:
       return new (*THR_MALLOC) cmp_item_decimal;
     default:
@@ -4674,6 +4684,9 @@ cmp_item_row::~cmp_item_row() {
 }
 
 bool cmp_item_row::allocate_template_comparators(THD *thd, Item *item) {
+  uchar buff[STACK_BUFF_ALLOC];
+  if (check_stack_overrun(thd, STACK_MIN_SIZE * 4, buff)) return true;
+
   assert(n == item->cols());
   n = item->cols();
   assert(comparators == nullptr);
@@ -5134,7 +5147,8 @@ bool Item_func_in::resolve_type(THD *thd) {
     if (cmp_type == ROW_RESULT) {
       assert(first_resolve_call);
       cmp_item_row *cmp = new (thd->mem_root) cmp_item_row(thd, args[0]);
-      if (cmp == nullptr) return true;
+      // The constructor cannot report failure, e.g. a stack overrun.
+      if (cmp == nullptr || thd->is_error()) return true;
       if (bisection_possible) {
         m_const_array =
             new (thd->mem_root) in_row(thd->mem_root, arg_count - 1, cmp);

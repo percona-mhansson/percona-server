@@ -1,0 +1,21 @@
+#
+# Bug#39603366: Out-of-Bounds Read in COM_CHANGE_USER Client Plugin Parsing
+#
+# parse_com_change_user_packet() must not read past the end of the packet
+# when the authentication response length, the database name or the client
+# plugin name is not followed by a NUL terminator inside the packet. The
+# debug keywords move the packet end so that the fields look truncated.
+#
+# Authentication response is not followed by the database name
+SET SESSION debug= '+d,change_user_auth_response_too_short';
+ERROR 08S01: Unknown command
+# Database name is not NUL-terminated inside the packet
+SET SESSION debug= '+d,change_user_db_not_terminated';
+ERROR 08S01: Unknown command
+# Client plugin name is not NUL-terminated inside the packet
+SET SESSION debug= '+d,change_user_plugin_not_terminated';
+ERROR 08S01: Unknown command
+# Regular COM_CHANGE_USER still works
+SELECT 1;
+1
+1

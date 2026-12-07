@@ -1,0 +1,110 @@
+--echo #
+--echo # BUG#39593341: InnoDB crashes with assertion failure when UPDATE touches
+--echo #               a table with many secondary indexes
+--echo #
+--echo # ha_innobase::update_row() sizes its reusable update buffer from the row
+--echo # length. calc_row_difference() stores both the new and the old value of
+--echo # every changed indexed integer virtual column in that buffer, so a table
+--echo # with many such columns made it write past the end of the buffer. The
+--echo # cases below cover the other statements that reach update_row(), NULL
+--echo # values, rollback and partitioned tables. Each one overflows the old
+--echo # buffer.
+--echo #
+
+# Sixteen indexed BIGINT virtual columns: the old buffer was about 190 bytes,
+# while changing c0 needs 4 + 16 * 2 * 8 = 260 bytes.
+CREATE TABLE t1 (
+  id INT PRIMARY KEY,
+  c0 INT,
+  v1 BIGINT AS (c0 + 1) VIRTUAL, v2 BIGINT AS (c0 + 2) VIRTUAL,
+  v3 BIGINT AS (c0 + 3) VIRTUAL, v4 BIGINT AS (c0 + 4) VIRTUAL,
+  v5 BIGINT AS (c0 + 5) VIRTUAL, v6 BIGINT AS (c0 + 6) VIRTUAL,
+  v7 BIGINT AS (c0 + 7) VIRTUAL, v8 BIGINT AS (c0 + 8) VIRTUAL,
+  v9 BIGINT AS (c0 + 9) VIRTUAL, v10 BIGINT AS (c0 + 10) VIRTUAL,
+  v11 BIGINT AS (c0 + 11) VIRTUAL, v12 BIGINT AS (c0 + 12) VIRTUAL,
+  v13 BIGINT AS (c0 + 13) VIRTUAL, v14 BIGINT AS (c0 + 14) VIRTUAL,
+  v15 BIGINT AS (c0 + 15) VIRTUAL, v16 BIGINT AS (c0 + 16) VIRTUAL,
+  KEY k1 (v1), KEY k2 (v2), KEY k3 (v3), KEY k4 (v4),
+  KEY k5 (v5), KEY k6 (v6), KEY k7 (v7), KEY k8 (v8),
+  KEY k9 (v9), KEY k10 (v10), KEY k11 (v11), KEY k12 (v12),
+  KEY k13 (v13), KEY k14 (v14), KEY k15 (v15), KEY k16 (v16)
+) ENGINE=InnoDB;
+
+INSERT INTO t1 (id, c0) VALUES (1, 10), (2, 20), (3, 30), (4, NULL);
+
+--echo # Multi-row UPDATE: the buffer is reused for every row
+UPDATE t1 SET c0 = c0 + 1000 WHERE id <= 3;
+SELECT id, c0, v1, v16 FROM t1 ORDER BY id;
+
+--echo # Old value NULL, new value not NULL
+UPDATE t1 SET c0 = 40 WHERE id = 4;
+--echo # Old value not NULL, new value NULL
+UPDATE t1 SET c0 = NULL WHERE id = 3;
+SELECT id, c0, v1, v16 FROM t1 ORDER BY id;
+
+--echo # INSERT ... ON DUPLICATE KEY UPDATE
+INSERT INTO t1 (id, c0) VALUES (1, 0) ON DUPLICATE KEY UPDATE c0 = c0 + 1;
+
+--echo # REPLACE on the only unique key updates the row in place
+REPLACE INTO t1 (id, c0) VALUES (2, 2222);
+SELECT id, c0, v1, v16 FROM t1 ORDER BY id;
+
+--echo # UPDATE rolled back
+START TRANSACTION;
+UPDATE t1 SET c0 = c0 * 2 WHERE id IN (1, 2);
+SELECT id, c0, v16 FROM t1 ORDER BY id;
+ROLLBACK;
+SELECT id, c0, v16 FROM t1 ORDER BY id;
+
+--echo # Every secondary index matches the clustered index
+CHECK TABLE t1;
+SELECT id, v16 FROM t1 FORCE INDEX (k16) WHERE v16 IS NOT NULL ORDER BY v16;
+SELECT id, v1 FROM t1 FORCE INDEX (k1) WHERE v1 = 1012;
+
+DROP TABLE t1;
+
+--echo # Partitioned table: every partition has its own update buffer
+CREATE TABLE t1 (
+  id INT PRIMARY KEY,
+  c0 INT,
+  v1 BIGINT AS (c0 + 1) VIRTUAL, v2 BIGINT AS (c0 + 2) VIRTUAL,
+  v3 BIGINT AS (c0 + 3) VIRTUAL, v4 BIGINT AS (c0 + 4) VIRTUAL,
+  v5 BIGINT AS (c0 + 5) VIRTUAL, v6 BIGINT AS (c0 + 6) VIRTUAL,
+  v7 BIGINT AS (c0 + 7) VIRTUAL, v8 BIGINT AS (c0 + 8) VIRTUAL,
+  v9 BIGINT AS (c0 + 9) VIRTUAL, v10 BIGINT AS (c0 + 10) VIRTUAL,
+  KEY k1 (v1), KEY k2 (v2), KEY k3 (v3), KEY k4 (v4), KEY k5 (v5),
+  KEY k6 (v6), KEY k7 (v7), KEY k8 (v8), KEY k9 (v9), KEY k10 (v10)
+) ENGINE=InnoDB PARTITION BY HASH (id) PARTITIONS 2;
+
+INSERT INTO t1 (id, c0) VALUES (1, 1), (2, 2), (3, 3), (4, 4);
+UPDATE t1 SET c0 = c0 + 100;
+SELECT id, c0, v1, v10 FROM t1 ORDER BY id;
+CHECK TABLE t1;
+SELECT id, v10 FROM t1 FORCE INDEX (k10) ORDER BY v10;
+
+DROP TABLE t1;
+
+--echo # Mixed integer types: each changed column is stored twice at its own
+--echo # length
+CREATE TABLE t1 (
+  id INT PRIMARY KEY,
+  c0 INT,
+  t1 TINYINT AS (c0 % 100) VIRTUAL, t2 TINYINT AS (c0 % 101) VIRTUAL,
+  s1 SMALLINT AS (c0 % 1000) VIRTUAL, s2 SMALLINT AS (c0 % 1001) VIRTUAL,
+  m1 MEDIUMINT AS (c0 % 100000) VIRTUAL, m2 MEDIUMINT AS (c0 % 100001) VIRTUAL,
+  i1 INT AS (c0 + 1) VIRTUAL, i2 INT AS (c0 + 2) VIRTUAL,
+  b1 BIGINT AS (c0 + 3) VIRTUAL, b2 BIGINT AS (c0 + 4) VIRTUAL,
+  b3 BIGINT AS (c0 + 5) VIRTUAL, b4 BIGINT AS (c0 + 6) VIRTUAL,
+  b5 BIGINT AS (c0 + 7) VIRTUAL, b6 BIGINT AS (c0 + 8) VIRTUAL,
+  b7 BIGINT AS (c0 + 9) VIRTUAL, b8 BIGINT AS (c0 + 10) VIRTUAL,
+  KEY (t1), KEY (t2), KEY (s1), KEY (s2), KEY (m1), KEY (m2), KEY (i1),
+  KEY (i2), KEY (b1), KEY (b2), KEY (b3), KEY (b4), KEY (b5), KEY (b6),
+  KEY (b7), KEY (b8)
+) ENGINE=InnoDB;
+
+INSERT INTO t1 (id, c0) VALUES (1, 12345);
+UPDATE t1 SET c0 = 54321;
+SELECT c0, t1, s1, m1, i1, b8 FROM t1;
+CHECK TABLE t1;
+
+DROP TABLE t1;

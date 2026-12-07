@@ -28,3 +28,54 @@ let $grep_pattern=\\! touch /tmp/xxx;
 #Cleanup
 --remove_file $grep_file
 DROP DATABASE test_bug36248967;
+
+--echo #
+--echo # Bug#39832186: malicious/MITM MySQL server overflows a 4000-byte stack
+--echo #               array by reporting more than 4000 columns
+--echo # Bug#39832176: malicious/MITM MySQL server overflows a 771-byte stack
+--echo #               buffer via a server-supplied trigger name
+--echo # Bug#39832202: malicious/MITM MySQL server overflows a 386-byte stack
+--echo #               buffer with a server-supplied table name
+--echo #
+--echo # Invalid server metadata is injected with DBUG. Valid metadata at the
+--echo # limits is covered by mysqldump_bug39832186.
+--echo #
+
+let $dump_file = $MYSQLTEST_VARDIR/tmp/bug39832186.sql;
+
+CREATE DATABASE test_bug39832186;
+USE test_bug39832186;
+CREATE TABLE t_trg (a INT);
+CREATE TRIGGER trg BEFORE INSERT ON t_trg FOR EACH ROW SET NEW.a = NEW.a + 1;
+
+--echo # A server reporting more columns than mysqldump supports must be
+--echo # rejected, in the default and in the XML column metadata path.
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_too_many_columns" test_bug39832186 t_trg 2>&1
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --xml --result-file=$dump_file --debug="d,mysqldump_too_many_columns" test_bug39832186 t_trg 2>&1
+
+--echo # A quoted identifier that does not fit the destination buffer must be
+--echo # rejected.
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_oversized_quoted_identifier" test_bug39832186 2>&1
+
+--echo # Server-supplied identifiers longer than NAME_LEN bytes must be rejected.
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_oversized_identifier" test_bug39832186 2>&1
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_oversized_identifier" test_bug39832186 t_trg 2>&1
+--echo # Same for a trigger name, limiting the injection to the trigger dump.
+--replace_regex /.*mysqldump(\.exe)?: /mysqldump: /
+--error 3
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file --debug="d,mysqldump_oversized_identifier:f,*dump_triggers_for_table*" test_bug39832186 t_trg 2>&1
+
+#Cleanup
+--remove_file $dump_file
+DROP DATABASE test_bug39832186;
+USE test;

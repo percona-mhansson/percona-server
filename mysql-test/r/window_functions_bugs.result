@@ -1773,3 +1773,55 @@ a	a+1	a-1	b	b+1	b-1
 6	7	5	6	7	5
 DROP PROCEDURE test2;
 DROP TABLE table1;
+#
+# Bug#39882731: Prepared window bitwise-aggregate out-of-bounds update
+#
+CREATE TABLE t1 (i INT);
+INSERT INTO t1 VALUES (1), (2), (3);
+PREPARE s_or FROM
+'SELECT i, HEX(BIT_OR(?) OVER (ORDER BY i)) FROM t1';
+PREPARE s_and FROM
+'SELECT i, HEX(BIT_AND(?) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)) FROM t1';
+PREPARE s_or_len FROM
+'SELECT LENGTH(BIT_OR(?) OVER ()) FROM t1 LIMIT 1';
+PREPARE s_grouped FROM 'SELECT LENGTH(BIT_OR(?)) FROM t1';
+SET @short = X'0F0F';
+SET @max = REPEAT(X'A5', 511);
+SET @too_long = REPEAT(X'FF', 512);
+EXECUTE s_or USING @short;
+i	HEX(BIT_OR(?) OVER (ORDER BY i))
+1	0F0F
+2	0F0F
+3	0F0F
+EXECUTE s_and USING @short;
+i	HEX(BIT_AND(?) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW))
+1	0F0F
+2	0F0F
+3	0F0F
+EXECUTE s_or_len USING @max;
+LENGTH(BIT_OR(?) OVER ())
+511
+EXECUTE s_or USING @too_long;
+ERROR HY000: Aggregate bitwise functions cannot accept arguments longer than 511 bytes; consider using the SUBSTRING() function
+EXECUTE s_and USING @too_long;
+ERROR HY000: Aggregate bitwise functions cannot accept arguments longer than 511 bytes; consider using the SUBSTRING() function
+EXECUTE s_or_len USING @too_long;
+ERROR HY000: Aggregate bitwise functions cannot accept arguments longer than 511 bytes; consider using the SUBSTRING() function
+EXECUTE s_or USING @short;
+i	HEX(BIT_OR(?) OVER (ORDER BY i))
+1	0F0F
+2	0F0F
+3	0F0F
+EXECUTE s_and USING @short;
+i	HEX(BIT_AND(?) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW))
+1	0F0F
+2	0F0F
+3	0F0F
+EXECUTE s_grouped USING @too_long;
+LENGTH(BIT_OR(?))
+512
+DEALLOCATE PREPARE s_or;
+DEALLOCATE PREPARE s_and;
+DEALLOCATE PREPARE s_or_len;
+DEALLOCATE PREPARE s_grouped;
+DROP TABLE t1;

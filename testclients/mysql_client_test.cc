@@ -23429,6 +23429,40 @@ static void test_server_telemetry_traces() {
   test_zero_rpc(COM_SET_OPTION, true);
 }
 
+static void test_bug39603354() {
+  myheader("test_bug39603354");
+
+  // Server id followed by a truncated multi-byte length-encoded string header.
+  uchar packet[5]{};
+  constexpr uchar prefixes[]{252, 253, 254};
+  for (const uchar prefix : prefixes) {
+    packet[4] = prefix;
+    const int rc =
+        simple_command(mysql, COM_REGISTER_SLAVE, packet, sizeof(packet), 0);
+    DIE_UNLESS(rc != 0);
+    DIE_UNLESS(mysql_errno(mysql) == ER_MALFORMED_PACKET);
+  }
+
+  // The declared host length must not be truncated to its low 32 bits.
+  uchar oversized_length_packet[26]{};
+  uchar *pos = oversized_length_packet;
+  int4store(pos, 1);
+  pos += 4;
+  *pos++ = 254;
+  int8store(pos, (UINT64_C(1) << 32) + 1);
+  pos += 8;
+  *pos++ = 'h';  // Host after truncating the declared length to 1.
+  *pos++ = 0;    // Empty user.
+  *pos++ = 0;    // Empty password.
+  pos += 10;     // Port, recovery rank, and source id.
+  DIE_UNLESS(pos == oversized_length_packet + sizeof(oversized_length_packet));
+
+  const int rc =
+      simple_command(mysql, COM_REGISTER_SLAVE, oversized_length_packet,
+                     sizeof(oversized_length_packet), 0);
+  DIE_UNLESS(rc != 0);
+}
+
 static void test_wl13128() {
   DBUG_TRACE;
   myheader("test_wl13128");
@@ -23826,6 +23860,203 @@ static void test_bug36686351() {
   mysql_stmt_close(stmt);
 }
 
+/*
+  Bug#40155372: Improve escaping of multibyte lead bytes.
+
+  1. In GB18030, a lead byte followed by an invalid second byte must be
+     escaped. Otherwise the backslash that escapes the following quote
+     forms a valid character with the lead byte, and the quote ends the
+     string literal.
+  2. A backtick-quoted identifier must not contain a lead byte that does
+     not start a valid character, because the closing backtick could form
+     a valid character with it.
+*/
+static MYSQL *bug40155372_connect(const char *charset) {
+  MYSQL *lmysql = mysql_client_init(nullptr);
+  DIE_UNLESS(lmysql != nullptr);
+  DIE_UNLESS(mysql_options(lmysql, MYSQL_SET_CHARSET_NAME, charset) == 0);
+  if (!mysql_real_connect(lmysql, opt_host, opt_user, opt_password, current_db,
+                          opt_port, opt_unix_socket, 0)) {
+    myerror("connection failed");
+    exit(1);
+  }
+  int rc = mysql_query(lmysql, "SET SQL_MODE=''");
+  myquery(rc);
+  return lmysql;
+}
+
+static void test_bug40155372() {
+  char out[16];
+  char query[64];
+  ulong len;
+  int rc;
+
+  myheader("test_bug40155372");
+
+  MYSQL *lmysql = bug40155372_connect("gb18030");
+
+  /* 0x81 is a lead byte and 0x27 is not a valid second byte. */
+  len = mysql_real_escape_string_quote(lmysql, out, "\x81\x27", 2, '\'');
+  DIE_UNLESS(len == 4);
+  DIE_UNLESS(memcmp(out, "\x5c\x81\x5c\x27", 4) == 0);
+
+  /* The server must read the escaped string back as the two input bytes. */
+  const int query_len =
+      snprintf(query, sizeof(query), "SELECT LENGTH('%s')", out);
+  rc = mysql_real_query(lmysql, query, (ulong)query_len);
+  myquery(rc);
+  MYSQL_RES *res = mysql_store_result(lmysql);
+  mytest(res);
+  MYSQL_ROW row = mysql_fetch_row(res);
+  DIE_UNLESS(row != nullptr && strcmp(row[0], "2") == 0);
+  mysql_free_result(res);
+
+  /* A lead byte at the end of a backtick-quoted identifier is rejected. */
+  len = mysql_real_escape_string_quote(lmysql, out, "a\x81", 2, '`');
+  DIE_UNLESS(len == (ulong)-1);
+  DIE_UNLESS(mysql_errno(lmysql) == CR_UNKNOWN_ERROR);
+  DIE_UNLESS(out[0] == 0);
+
+  /* A valid two-byte character in an identifier is kept. */
+  len = mysql_real_escape_string_quote(lmysql, out, "\x81\x40", 2, '`');
+  DIE_UNLESS(len == 2);
+  DIE_UNLESS(memcmp(out, "\x81\x40", 2) == 0);
+
+  mysql_close(lmysql);
+
+  lmysql = bug40155372_connect("gbk");
+
+  len = mysql_real_escape_string_quote(lmysql, out, "a\x81", 2, '`');
+  DIE_UNLESS(len == (ulong)-1);
+  DIE_UNLESS(mysql_errno(lmysql) == CR_UNKNOWN_ERROR);
+
+  /* Backticks are still doubled. */
+  len = mysql_real_escape_string_quote(lmysql, out, "a`b", 3, '`');
+  DIE_UNLESS(len == 4);
+  DIE_UNLESS(memcmp(out, "a``b", 4) == 0);
+
+  mysql_close(lmysql);
+}
+
+/*
+  Bug#39740351: Missing minimum length check in read_binary_datetime
+  causes out of bounds read and field misalignment.
+
+  The client-side debug points make the binary row reader see a
+  one-byte payload length for a temporal column, as a malicious server
+  could send. The reader must reject the value, zero it, flag the bind
+  error and stop a conversion fetch before using the temporary value.
+*/
+
+static void test_bug39740351_one(const char *query,
+                                 enum enum_field_types bind_type,
+                                 enum enum_mysql_timestamp_type time_type,
+                                 const char *dbug_keyword) {
+#ifndef NDEBUG
+  MYSQL_STMT *stmt;
+  MYSQL_BIND my_bind[1];
+  MYSQL_TIME tm;
+  char str_buf[64];
+  ulong str_len;
+  bool error;
+  int rc;
+  char dbug_on[128];
+  char dbug_off[128];
+
+  snprintf(dbug_on, sizeof(dbug_on), "+d,%s", dbug_keyword);
+  snprintf(dbug_off, sizeof(dbug_off), "-d,%s", dbug_keyword);
+
+  /* A well-formed value is decoded without error. */
+  stmt = mysql_simple_prepare(mysql, query);
+  check_stmt(stmt);
+  rc = mysql_stmt_execute(stmt);
+  check_execute(stmt, rc);
+
+  memset(my_bind, 0, sizeof(my_bind));
+  memset(&tm, 0xAA, sizeof(tm));
+  error = false;
+  my_bind[0].buffer_type = bind_type;
+  my_bind[0].buffer = (void *)&tm;
+  my_bind[0].error = &error;
+  rc = mysql_stmt_bind_result(stmt, my_bind);
+  check_execute(stmt, rc);
+
+  rc = mysql_stmt_fetch(stmt);
+  DIE_UNLESS(rc == 0);
+  DIE_UNLESS(!error);
+  DIE_UNLESS(tm.time_type == time_type);
+  mysql_stmt_close(stmt);
+
+  /* Malformed length, no-conversion fetch: value zeroed, error flagged. */
+  stmt = mysql_simple_prepare(mysql, query);
+  check_stmt(stmt);
+  rc = mysql_stmt_execute(stmt);
+  check_execute(stmt, rc);
+
+  memset(&tm, 0xAA, sizeof(tm));
+  error = false;
+  rc = mysql_stmt_bind_result(stmt, my_bind);
+  check_execute(stmt, rc);
+
+  DBUG_SET(dbug_on);
+  rc = mysql_stmt_fetch(stmt);
+  DBUG_SET(dbug_off);
+  DIE_UNLESS(rc == MYSQL_DATA_TRUNCATED);
+  DIE_UNLESS(error);
+  DIE_UNLESS(tm.year == 0 && tm.month == 0 && tm.day == 0);
+  DIE_UNLESS(tm.hour == 0 && tm.minute == 0 && tm.second == 0);
+  DIE_UNLESS(tm.second_part == 0 && !tm.neg);
+  DIE_UNLESS(tm.time_type == time_type);
+  mysql_stmt_close(stmt);
+
+  /* Malformed length, conversion fetch: error flagged, buffer untouched. */
+  stmt = mysql_simple_prepare(mysql, query);
+  check_stmt(stmt);
+  rc = mysql_stmt_execute(stmt);
+  check_execute(stmt, rc);
+
+  memset(my_bind, 0, sizeof(my_bind));
+  memset(str_buf, 0, sizeof(str_buf));
+  str_len = 0;
+  error = false;
+  my_bind[0].buffer_type = MYSQL_TYPE_STRING;
+  my_bind[0].buffer = (void *)str_buf;
+  my_bind[0].buffer_length = sizeof(str_buf);
+  my_bind[0].length = &str_len;
+  my_bind[0].error = &error;
+  rc = mysql_stmt_bind_result(stmt, my_bind);
+  check_execute(stmt, rc);
+
+  DBUG_SET(dbug_on);
+  rc = mysql_stmt_fetch(stmt);
+  DBUG_SET(dbug_off);
+  DIE_UNLESS(rc == MYSQL_DATA_TRUNCATED);
+  DIE_UNLESS(error);
+  DIE_UNLESS(str_buf[0] == 0);
+  DIE_UNLESS(str_len == 0);
+  mysql_stmt_close(stmt);
+#else
+  (void)query;
+  (void)bind_type;
+  (void)time_type;
+  (void)dbug_keyword;
+#endif
+}
+
+static void test_bug39740351() {
+  myheader("test_bug39740351");
+
+  test_bug39740351_one("SELECT CAST('03:04:05' AS TIME)", MYSQL_TYPE_TIME,
+                       MYSQL_TIMESTAMP_TIME,
+                       "simulate_malformed_binary_time_length");
+  test_bug39740351_one("SELECT CAST('2020-01-02' AS DATE)", MYSQL_TYPE_DATE,
+                       MYSQL_TIMESTAMP_DATE,
+                       "simulate_malformed_binary_date_length");
+  test_bug39740351_one("SELECT CAST('2020-01-02 03:04:05' AS DATETIME)",
+                       MYSQL_TYPE_DATETIME, MYSQL_TIMESTAMP_DATETIME,
+                       "simulate_malformed_binary_datetime_length");
+}
+
 static struct my_tests_st my_tests[] = {
     {"test_bug5194", test_bug5194},
     {"disable_query_logs", disable_query_logs},
@@ -24140,13 +24371,16 @@ static struct my_tests_st my_tests[] = {
     {"test_bug34007830", test_bug34007830},
     {"test_bug33535746", test_bug33535746},
     {"test_server_telemetry_traces", test_server_telemetry_traces},
+    {"test_bug39603354", test_bug39603354},
     {"test_wl13128", test_wl13128},
     {"test_bug25584097", test_bug25584097},
     {"test_34556764", test_34556764},
     {"test_bug34869076", test_bug34869076},
     {"test_bug34951115", test_bug34951115},
+    {"test_bug39740351", test_bug39740351},
     {"test_bug36891894", test_bug36891894},
     {"test_bug36686351", test_bug36686351},
+    {"test_bug40155372", test_bug40155372},
     {nullptr, nullptr}};
 
 static struct my_tests_st *get_my_tests() { return my_tests; }

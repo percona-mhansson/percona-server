@@ -1,0 +1,28 @@
+#
+# Bug#39905165: MySQL mysqldump quote_name stack overflow on
+#               server-supplied table names
+#
+# quote_for_like() gets a table name injected with DBUG:
+# mysqldump_maximum_like_identifier gives NAME_LEN backslashes, the
+# longest name whose LIKE pattern fits the buffer, and
+# mysqldump_oversized_like_identifier one backslash more. Valid names
+# are covered by mysqldump_bug39905165.
+#
+CREATE DATABASE test_bug39905165;
+USE test_bug39905165;
+CREATE TABLE t1 (a INT);
+CREATE TRIGGER trg BEFORE INSERT ON t1 FOR EACH ROW SET NEW.a = NEW.a + 1;
+# Test the longest name in trigger, XML and table-name lookups.
+# No table matches the injected LIKE patterns. The server rejects
+# SHOW TABLES with that pattern; its error is masked.
+# Table structure is read with SHOW TABLE STATUS only for XML.
+Error: Couldn't read status information for table `t1` ()
+mysqldump: Couldn't execute 'SHOW TABLES LIKE <pattern>': <error>
+# A longer name must be rejected in every caller: table status, XML
+# table structure, triggers and the table selected on the command line.
+mysqldump: Identifier is too long to quote safely for LIKE
+mysqldump: Identifier is too long to quote safely for LIKE
+mysqldump: Identifier is too long to quote safely for LIKE
+mysqldump: Identifier is too long to quote safely for LIKE
+DROP DATABASE test_bug39905165;
+USE test;

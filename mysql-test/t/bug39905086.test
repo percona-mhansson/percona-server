@@ -1,0 +1,31 @@
+# Bug#39905086
+#
+# INSTALL COMPONENT takes the scheme text from the URN and looks up
+# dynamic_loader_scheme_<scheme>. A dotted qualifier such as
+# file.mysql_minimal_chassis selects the minimal-chassis loader, which
+# dlopens the path after :// and does not apply the plugin-dir filter.
+#
+# The server must reject an explicit scheme-service qualifier and keep
+# using the default file loader.
+
+--source include/have_example_component.inc
+
+--let $plugin_dir = `SELECT @@global.plugin_dir`
+--let $outside = $MYSQLTEST_VARDIR/tmp/bug39905086_inst
+--copy_file $plugin_dir/component_example_component1.so $outside.so
+
+--echo # Qualified scheme is rejected before the unfiltered loader runs.
+--replace_regex /file\.mysql_minimal_chassis:\/\/[^']+/file.mysql_minimal_chassis:\/\/OUTSIDE/
+--error ER_COMPONENTS_NO_SCHEME_SERVICE
+--eval INSTALL COMPONENT 'file.mysql_minimal_chassis://$outside'
+
+--echo # Default scheme still loads a component from plugin-dir.
+INSTALL COMPONENT 'file://component_example_component1';
+UNINSTALL COMPONENT 'file://component_example_component1';
+
+--echo # Default scheme still rejects a library path outside plugin-dir.
+--replace_regex /file:\/\/[^']+/file:\/\/OUTSIDE/
+--error ER_COMPONENTS_CANT_LOAD
+--eval INSTALL COMPONENT 'file://$outside'
+
+--remove_file $outside.so

@@ -1,0 +1,31 @@
+#
+# Bug#39838999: mysql_query_attribute_string must reject a non-string
+# argument from init(). Returning success left initid->ptr unset.
+# With a query attribute present, the UDF then dereferenced that NULL
+# buffer in mysql_string_converter::convert_to_buffer.
+#
+INSTALL COMPONENT 'file://component_query_attributes';
+# string argument still works
+SELECT mysql_query_attribute_string('a');
+mysql_query_attribute_string('a')
+b
+# non-string constant. Value 0 is an empty name, so the iterator
+# settles on the first named attribute and the UDF writes the value.
+SELECT mysql_query_attribute_string(0);
+ERROR HY000: Can't initialize function 'mysql_query_attribute_string'; mysql_query_attribute_string() expects a string argument
+# non-string NULL
+SELECT mysql_query_attribute_string(CAST(NULL AS SIGNED));
+ERROR HY000: Can't initialize function 'mysql_query_attribute_string'; mysql_query_attribute_string() expects a string argument
+# non-string column
+CREATE TABLE t1 (i INT);
+INSERT INTO t1 VALUES (0);
+SELECT mysql_query_attribute_string(i) FROM t1;
+ERROR HY000: Can't initialize function 'mysql_query_attribute_string'; mysql_query_attribute_string() expects a string argument
+DROP TABLE t1;
+# decimal argument
+SELECT mysql_query_attribute_string(1.5);
+ERROR HY000: Can't initialize function 'mysql_query_attribute_string'; mysql_query_attribute_string() expects a string argument
+# real argument
+SELECT mysql_query_attribute_string(0e0);
+ERROR HY000: Can't initialize function 'mysql_query_attribute_string'; mysql_query_attribute_string() expects a string argument
+UNINSTALL COMPONENT 'file://component_query_attributes';

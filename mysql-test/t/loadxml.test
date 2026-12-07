@@ -175,3 +175,35 @@ SELECT * FROM t1 ORDER BY a;
 DROP TABLE t1;
 
 --echo #
+--echo # LOAD XML CDATA prefix backtracking
+--echo #
+--write_file $MYSQLTEST_VARDIR/tmp/loadxml-cdata-prefix.dat
+<row><a><![CDATz</a></row>
+EOF
+CREATE TABLE t1 (a VARCHAR(100));
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval LOAD XML INFILE '$MYSQLTEST_VARDIR/tmp/loadxml-cdata-prefix.dat' INTO TABLE t1;
+SELECT * FROM t1;
+DROP TABLE t1;
+--remove_file $MYSQLTEST_VARDIR/tmp/loadxml-cdata-prefix.dat
+
+--echo # Worst case: all 8 bytes of "![CDATA" + mismatch are pushed back, with
+--echo # the default '<row>' / utf8mb4 (old unget stack: 6) and with a 3-byte
+--echo # row tag and single-byte charset (old unget stack: 4).
+--write_file $MYSQLTEST_VARDIR/tmp/loadxml-cdata-row.dat
+<row><id>1</id><a>x<![CDATAz</a></row>
+EOF
+--write_file $MYSQLTEST_VARDIR/tmp/loadxml-cdata-r.dat
+<r><id>2</id><a>x<![CDATAz</a></r>
+EOF
+CREATE TABLE t1 (id INT, a VARCHAR(100));
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval LOAD XML INFILE '$MYSQLTEST_VARDIR/tmp/loadxml-cdata-row.dat' INTO TABLE t1
+--replace_result $MYSQLTEST_VARDIR MYSQLTEST_VARDIR
+--eval LOAD XML INFILE '$MYSQLTEST_VARDIR/tmp/loadxml-cdata-r.dat' INTO TABLE t1 CHARACTER SET latin1 ROWS IDENTIFIED BY '<r>'
+SELECT * FROM t1 ORDER BY id;
+DROP TABLE t1;
+--remove_file $MYSQLTEST_VARDIR/tmp/loadxml-cdata-row.dat
+--remove_file $MYSQLTEST_VARDIR/tmp/loadxml-cdata-r.dat
+
+--echo #

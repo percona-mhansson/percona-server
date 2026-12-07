@@ -1,0 +1,16 @@
+SET @saved_binlog_checksum = @@GLOBAL.binlog_checksum;
+SET GLOBAL binlog_checksum = NONE;
+RESET MASTER;
+CREATE TABLE t1 (a INT);
+INSERT INTO t1 VALUES (1);
+# Seal the first binary log so it ends with a real Rotate event.
+include/save_binlog_position.inc
+FLUSH BINARY LOGS;
+include/save_binlog_position.inc
+# Turn the next-log name in the Rotate event into a non-base name.
+# mysqlbinlog --raw must reject the malformed Rotate name.
+include/assert_command_output.inc
+# Clean up.
+DROP TABLE t1;
+RESET MASTER;
+SET GLOBAL binlog_checksum = @saved_binlog_checksum;

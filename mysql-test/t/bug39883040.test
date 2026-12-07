@@ -1,0 +1,65 @@
+#
+# Bug#39883040: MySQL Client - Stack Buffer Overflow via Oversized
+#               RSA Public Key
+#
+# The client RSA-encrypts the password into a MAX_CIPHER_LENGTH (1024
+# byte) buffer. A public key larger than 8192 bits produces a longer
+# ciphertext and must be rejected instead of overflowing that buffer.
+#
+# std_data/rsa_public_key_oversized.pem is an 8200-bit RSA public key
+# (ciphertext 1025 bytes). Generated with:
+#   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:8200 -out priv.pem
+#   openssl pkey -in priv.pem -pubout -out rsa_public_key_oversized.pem
+#
+
+--let $oversized_key = $MYSQL_TEST_DIR/std_data/rsa_public_key_oversized.pem
+--let $valid_key = $MYSQL_TEST_DIR/std_data/rsa_public_key.pem
+--let $out_file = $MYSQLTEST_VARDIR/tmp/bug39883040.out
+
+--disable_warnings
+CREATE USER 'u_caching_sha2'@'%' IDENTIFIED WITH caching_sha2_password BY 'abcd';
+CREATE USER 'u_sha256'@'%' IDENTIFIED WITH sha256_password BY 'abcd';
+--enable_warnings
+
+--echo # Sanity check: a valid public key works over a non-TLS connection
+--exec $MYSQL --host=127.0.0.1 -P $MASTER_MYPORT --ssl-mode=DISABLED -uu_caching_sha2 -pabcd --server-public-key-path=$valid_key -e "SELECT CURRENT_USER()" 2>&1
+--exec $MYSQL --host=127.0.0.1 -P $MASTER_MYPORT --ssl-mode=DISABLED -uu_sha256 -pabcd --server-public-key-path=$valid_key -e "SELECT CURRENT_USER()" 2>&1
+
+--echo # Empty the caching_sha2_password cache to force the RSA (full auth) path
+FLUSH PRIVILEGES;
+
+--echo # caching_sha2_password with an oversized public key must fail cleanly
+--error 1,42
+--exec $MYSQL --host=127.0.0.1 -P $MASTER_MYPORT --ssl-mode=DISABLED -uu_caching_sha2 -pabcd --server-public-key-path=$oversized_key -e "SELECT CURRENT_USER()" > $out_file 2>&1
+--let SEARCH_FILE = $out_file
+--let SEARCH_PATTERN = ERROR 2000 \(HY000\): Unknown MySQL error
+--source include/search_pattern.inc
+--echo # The client must not overflow its stack buffer (ASAN builds)
+--let SEARCH_PATTERN = AddressSanitizer: stack-buffer-overflow on
+--let SEARCH_ECHO = FIRST
+--let SEARCH_ECHO_CTX = 8
+--source include/search_pattern.inc
+--let SEARCH_ECHO = NONE
+--let SEARCH_ECHO_CTX = 0
+
+--echo # sha256_password with an oversized public key must fail cleanly
+--error 1,42
+--exec $MYSQL --host=127.0.0.1 -P $MASTER_MYPORT --ssl-mode=DISABLED -uu_sha256 -pabcd --server-public-key-path=$oversized_key -e "SELECT CURRENT_USER()" > $out_file 2>&1
+--let SEARCH_FILE = $out_file
+--let SEARCH_PATTERN = ERROR 2000 \(HY000\): Unknown MySQL error
+--source include/search_pattern.inc
+--echo # The client must not overflow its stack buffer (ASAN builds)
+--let SEARCH_PATTERN = AddressSanitizer: stack-buffer-overflow on
+--let SEARCH_ECHO = FIRST
+--let SEARCH_ECHO_CTX = 8
+--source include/search_pattern.inc
+--let SEARCH_ECHO = NONE
+--let SEARCH_ECHO_CTX = 0
+
+--echo # The server is still usable afterwards with a valid key
+--exec $MYSQL --host=127.0.0.1 -P $MASTER_MYPORT --ssl-mode=DISABLED -uu_caching_sha2 -pabcd --server-public-key-path=$valid_key -e "SELECT CURRENT_USER()" 2>&1
+
+# Cleanup
+--remove_file $out_file
+DROP USER 'u_caching_sha2'@'%';
+DROP USER 'u_sha256'@'%';

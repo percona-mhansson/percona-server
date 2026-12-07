@@ -12,3 +12,32 @@ Pattern not found.
 -- Run mysqldump with correct server version.
 A warning must not be issued.
 DROP DATABASE test_bug36248967;
+#
+# Bug#39832186: malicious/MITM MySQL server overflows a 4000-byte stack
+#               array by reporting more than 4000 columns
+# Bug#39832176: malicious/MITM MySQL server overflows a 771-byte stack
+#               buffer via a server-supplied trigger name
+# Bug#39832202: malicious/MITM MySQL server overflows a 386-byte stack
+#               buffer with a server-supplied table name
+#
+# Invalid server metadata is injected with DBUG. Valid metadata at the
+# limits is covered by mysqldump_bug39832186.
+#
+CREATE DATABASE test_bug39832186;
+USE test_bug39832186;
+CREATE TABLE t_trg (a INT);
+CREATE TRIGGER trg BEFORE INSERT ON t_trg FOR EACH ROW SET NEW.a = NEW.a + 1;
+# A server reporting more columns than mysqldump supports must be
+# rejected, in the default and in the XML column metadata path.
+mysqldump: Table 't_trg' has more than 4096 columns.
+mysqldump: Table 't_trg' has more than 4096 columns.
+# A quoted identifier that does not fit the destination buffer must be
+# rejected.
+mysqldump: Identifier is too long to quote safely
+# Server-supplied identifiers longer than NAME_LEN bytes must be rejected.
+mysqldump: Database name exceeds the maximum length of 192 bytes
+mysqldump: Table name exceeds the maximum length of 192 bytes
+# Same for a trigger name, limiting the injection to the trigger dump.
+mysqldump: Trigger name exceeds the maximum length of 192 bytes
+DROP DATABASE test_bug39832186;
+USE test;

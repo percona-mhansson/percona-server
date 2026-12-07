@@ -1,0 +1,38 @@
+--echo #
+--echo # Bug#37878680: json_arrayagg() over() is too slow and unkillable
+--echo #
+--echo # KILL QUERY must stop buffered window frame processing at the next
+--echo # frame row (bring_back_frame_row), not after the next output row.
+--echo #
+
+--source include/have_debug_sync.inc
+--source include/count_sessions.inc
+
+CREATE TABLE t1 (id INT PRIMARY KEY, a INT);
+INSERT INTO t1 WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100)
+  SELECT n, n FROM seq;
+
+--connect (con1, localhost, root,,)
+let $con1_id = `SELECT CONNECTION_ID()`;
+--echo # HIT_LIMIT 2 trips if another frame row is visited after the kill.
+SET DEBUG_SYNC = 'window_before_frame_row SIGNAL reached WAIT_FOR go HIT_LIMIT 2';
+--send SELECT JSON_LENGTH(JSON_ARRAYAGG(a) OVER (ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)) FROM t1
+
+--connection default
+SET DEBUG_SYNC = 'now WAIT_FOR reached';
+--replace_result $con1_id CON1_ID
+eval KILL QUERY $con1_id;
+SET DEBUG_SYNC = 'now SIGNAL go';
+
+--connection con1
+--error ER_QUERY_INTERRUPTED
+--reap
+SET DEBUG_SYNC = 'RESET';
+--echo # The connection is still usable.
+SELECT JSON_LENGTH(JSON_ARRAYAGG(a) OVER ()) AS len FROM t1 LIMIT 1;
+
+--disconnect con1
+--connection default
+SET DEBUG_SYNC = 'RESET';
+DROP TABLE t1;
+--source include/wait_until_count_sessions.inc

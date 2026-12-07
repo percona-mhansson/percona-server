@@ -1,0 +1,9 @@
+CREATE USER 'u_async_caching_sha2'@'%' IDENTIFIED WITH caching_sha2_password BY 'abcd';
+# Nonblocking (async) client API with an oversized public key
+# must fail cleanly for caching_sha2_password
+Pattern "Async connection with an oversized public key were rejected" not found
+# The rejection must come from the MAX_CIPHER_LENGTH check
+Pattern "Public key is too large to encrypt password" found
+# Control: the same async connects with a valid public key succeed
+Async connections with a valid public key succeeded
+DROP USER 'u_async_caching_sha2'@'%';

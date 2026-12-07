@@ -1,0 +1,84 @@
+# ==== Purpose ====
+#
+# Bug#39659682 client/mysqlbinlog: fix error handling in event rewrite path
+#
+# When an allocation fails while mysqlbinlog --rewrite-db rewrites the
+# events inside a compressed transaction payload, or while it grows the
+# event buffer for the rewritten payload, mysqlbinlog must report an
+# error and stop cleanly, leaving the event buffer it was given intact.
+#
+# The allocation failures are simulated with debug points in the
+# rewrite path, so the test needs a debug build.
+#
+# ==== References ====
+#
+# Bug#39659682 client/mysqlbinlog: fix error handling in event rewrite path
+
+--source include/have_debug.inc
+--source include/have_binlog_format_row.inc
+
+--let $from_db = db1
+--let $to_db = db1_rewritten_to_a_considerably_longer_database_name
+
+RESET MASTER;
+CREATE DATABASE db1;
+CREATE TABLE db1.t1 (i INT, c VARCHAR(200));
+
+# One compressed transaction with several events that carry the database name.
+SET SESSION binlog_transaction_compression = ON;
+BEGIN;
+INSERT INTO db1.t1 VALUES (1, REPEAT('a', 100));
+INSERT INTO db1.t1 VALUES (2, REPEAT('b', 100));
+UPDATE db1.t1 SET c = REPEAT('c', 100) WHERE i = 1;
+DELETE FROM db1.t1 WHERE i = 2;
+COMMIT;
+SET SESSION binlog_transaction_compression = OFF;
+
+--let $binlog_file = query_get_value(SHOW MASTER STATUS, File, 1)
+# Close the binary log so that the whole transaction can be dumped.
+FLUSH BINARY LOGS;
+
+# The compressed payload is rewritten as a whole only in raw mode, which
+# needs --read-from-remote-server; in normal mode mysqlbinlog decompresses
+# the payload and rewrites the inner events while printing them.
+--let $raw_prefix = $MYSQLTEST_VARDIR/tmp/bug39659682_
+--let $raw_file = $raw_prefix$binlog_file
+--let $out_file = $MYSQLTEST_VARDIR/tmp/bug39659682.sql
+--let $err_file = $MYSQLTEST_VARDIR/tmp/bug39659682.err
+--let $remote_opts = --read-from-remote-server --user=root --host=127.0.0.1 --port=$MASTER_MYPORT --raw
+
+--echo # Rewriting the compressed transaction works without the debug points.
+--exec $MYSQL_BINLOG $remote_opts --rewrite-db="$from_db->$to_db" $binlog_file --result-file=$raw_prefix
+--exec $MYSQL_BINLOG --verbose $raw_file > $out_file
+--let $assert_file = $out_file
+--let $assert_select = INSERT INTO `$to_db`.`t1`
+--let $assert_count = 2
+--let $assert_text = The rewritten database name is used for the events in the compressed transaction
+--source include/assert_grep.inc
+--remove_file $raw_file
+
+--echo # Case 1: allocation failure while rewriting the events inside the payload.
+--error 1
+--exec $MYSQL_BINLOG --debug="d,simulate_rewrite_reserve_failure" $remote_opts --rewrite-db="$from_db->$to_db" $binlog_file --result-file=$raw_prefix 2> $err_file
+--let $assert_file = $err_file
+--let $assert_select = Got a fatal error while applying rewrite db filter
+--let $assert_count = 1
+--let $assert_text = mysqlbinlog reports the rewrite error and stops
+--source include/assert_grep.inc
+--remove_files_wildcard $MYSQLTEST_VARDIR/tmp bug39659682_*
+
+--echo # Case 2: allocation failure while growing the event buffer for the
+--echo # rewritten payload.
+--error 1
+--exec $MYSQL_BINLOG --debug="d,simulate_rewrite_payload_realloc_failure" $remote_opts --rewrite-db="$from_db->$to_db" $binlog_file --result-file=$raw_prefix 2> $err_file
+--let $assert_file = $err_file
+--let $assert_select = Got a fatal error while applying rewrite db filter
+--let $assert_count = 1
+--let $assert_text = mysqlbinlog reports the rewrite error and stops
+--source include/assert_grep.inc
+--remove_files_wildcard $MYSQLTEST_VARDIR/tmp bug39659682_*
+
+--echo # Cleanup
+--remove_file $out_file
+--remove_file $err_file
+DROP DATABASE db1;

@@ -1,0 +1,54 @@
+#
+# Bug#39883066: Improve identifier handling during query printing
+#
+# With lower_case_table_names=1, query printing lower-cases table
+# aliases into fixed MAX_ALIAS_NAME (256 byte) stack buffers. Table
+# aliases are not length-capped at parse time, so a long alias used to
+# overflow them.
+#   FROM t1 AS <alias>  -> Table_ref::print
+#   <alias>.a           -> Item_ident::print (table qualifier)
+#
+SELECT @@lower_case_table_names;
+@@lower_case_table_names
+1
+CREATE TABLE t1 (a INT);
+INSERT INTO t1 VALUES (1), (2);
+# Mixed-case alias is still printed in lower case.
+EXPLAIN SELECT MiXeD.a FROM t1 AS MiXeD;
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	MiXeD	NULL	ALL	NULL	NULL	NULL	NULL	2	100.00	NULL
+Warnings:
+Note	1003	/* select#1 */ select `test`.`mixed`.`a` AS `a` from `test`.`t1` `mixed`
+# 255-byte alias fits the inline buffer.
+EXPLAIN SELECT <alias_255>.a FROM t1 AS <alias_255>;
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	<alias_255>	NULL	ALL	NULL	NULL	NULL	NULL	2	100.00	NULL
+Warnings:
+Note	1003	/* select#1 */ select `test`.`<alias_255>`.`a` AS `a` from `test`.`t1` `<alias_255>`
+SELECT 1;
+1
+1
+# 4000-byte alias used to overflow the stack buffers.
+EXPLAIN SELECT <alias_4000>.a FROM t1 AS <alias_4000>;
+id	select_type	table	partitions	type	possible_keys	key	key_len	ref	rows	filtered	Extra
+1	SIMPLE	<alias_4000>	NULL	ALL	NULL	NULL	NULL	NULL	2	100.00	NULL
+Warnings:
+Note	1003	/* select#1 */ select `test`.`<alias_4000>`.`a` AS `a` from `test`.`t1` `<alias_4000>`
+SELECT 1;
+1
+1
+# Same 4000-byte alias in a view definition.
+CREATE VIEW v1 AS SELECT <alias_4000>.a FROM t1 AS <alias_4000>;
+SELECT LENGTH(VIEW_DEFINITION) > 8000 AS long_alias_kept
+FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_NAME = 'v1';
+long_alias_kept
+1
+SELECT * FROM v1 ORDER BY a;
+a
+1
+2
+SELECT 1;
+1
+1
+DROP VIEW v1;
+DROP TABLE t1;

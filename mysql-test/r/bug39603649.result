@@ -1,0 +1,44 @@
+#
+# Bug#39603649: Crash in JOIN::optimize_keyuse with nested IN predicates
+#
+# The left operand of the inner IN predicate is a scalar subquery whose
+# selected value is a constant, but whose WHERE clause reads a column
+# from an enclosing query block. IN-to-EXISTS (forced here with
+# NO_SEMIJOIN) injects references to the cached left operand into the
+# innermost query block before the middle subquery is pulled out as a
+# semijoin. Without marking those references outer-dependent, they expose
+# the cache's raw table map, numbered in the outer query block, to the
+# innermost block's key-use setup.
+#
+CREATE TABLE t0 (a INT, b INT);
+CREATE TABLE t1 (a INT, b INT);
+CREATE TABLE t2 (a INT, b INT);
+CREATE TABLE t3 (a INT, b INT, KEY(a));
+CREATE TABLE t4 (a INT, b INT, KEY(a));
+CREATE TABLE t5 (a INT, b INT);
+CREATE TABLE t6 (a INT, b INT);
+INSERT INTO t0 VALUES (1, 1), (2, 2);
+INSERT INTO t1 VALUES (1, 1), (2, 2), (3, 3), (NULL, NULL);
+INSERT INTO t2 VALUES (1, 1), (2, 2), (3, 3), (NULL, NULL);
+INSERT INTO t3 VALUES (1, 1), (2, 2), (3, 3), (NULL, NULL);
+INSERT INTO t4 VALUES (1, 1), (2, 2), (3, 3), (NULL, NULL);
+INSERT INTO t5 VALUES (1, 1), (2, 2);
+INSERT INTO t6 VALUES (1, 1), (2, 2);
+ANALYZE TABLE t0, t1, t2, t3, t4, t5, t6;
+SELECT * FROM t0, t5, t6, t1
+WHERE t0.a = t1.a AND t5.a = t1.a AND t6.a = t1.a AND
+t1.a IN (SELECT t2.a FROM t2
+WHERE (SELECT 1 FROM t4 WHERE t4.a = t1.b) IN
+(SELECT /*+ NO_SEMIJOIN() */ t3.a FROM t3));
+a	b	a	b	a	b	a	b
+1	1	1	1	1	1	1	1
+2	2	2	2	2	2	2	2
+SELECT * FROM t1
+WHERE t1.a IN (SELECT t2.a FROM t2
+WHERE (SELECT 1 FROM t4 WHERE t4.a = t2.b) IN
+(SELECT /*+ NO_SEMIJOIN() */ t3.a FROM t3));
+a	b
+1	1
+2	2
+3	3
+DROP TABLE t0, t1, t2, t3, t4, t5, t6;

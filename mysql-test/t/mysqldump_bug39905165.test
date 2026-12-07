@@ -1,0 +1,86 @@
+--echo #
+--echo # Bug#39905165: MySQL mysqldump quote_name stack overflow on
+--echo #               server-supplied table names
+--echo #
+--echo # Valid table names that expand the most when quoted for LIKE must be
+--echo # dumped and restored. Oversized names are injected with DBUG in
+--echo # mysqldump_bug39905165_debug.
+--echo #
+
+let $dump_file = $MYSQLTEST_VARDIR/tmp/bug39905165.sql;
+let $create_file = $MYSQLTEST_VARDIR/tmp/bug39905165_create.sql;
+
+CREATE DATABASE test_bug39905165;
+USE test_bug39905165;
+
+--echo # Each backslash is quoted for LIKE as four bytes, each of _ % ' as two.
+--echo # MEMORY tables have no data file, whose encoded name would exceed the
+--echo # file system limit. The statements are written by perl, as mysqltest
+--echo # and prepared statements cannot pass them as they are.
+--perl
+my $t_bs = '\\' x 64;
+my $t_mix = ("_%'" x 21) . '_';
+open(my $f, '>', "$ENV{MYSQLTEST_VARDIR}/tmp/bug39905165_create.sql")
+  or die "Cannot open file: $!";
+print $f "CREATE TABLE `$t_bs` (a INT) ENGINE=MEMORY;\n";
+print $f "CREATE TABLE `$t_mix` (a INT) ENGINE=MEMORY;\n";
+print $f "CREATE TRIGGER trg BEFORE INSERT ON `$t_bs` FOR EACH ROW " .
+         "SET NEW.a = NEW.a + 1;\n";
+print $f "INSERT INTO `$t_bs` VALUES (1);\n";
+print $f "INSERT INTO `$t_mix` VALUES (10);\n";
+close($f);
+EOF
+--exec $MYSQL test_bug39905165 < $create_file
+--remove_file $create_file
+
+SET @t_bs = REPEAT('\\', 64);
+SET @t_mix = CONCAT(REPEAT('_%''', 21), '_');
+SET @check_rows = CONCAT('SELECT a FROM `', @t_bs, '` UNION ALL ',
+                         'SELECT a FROM `', @t_mix, '` ORDER BY a');
+let $check_tables =
+  SELECT TABLE_NAME = @t_bs AS is_t_bs, TABLE_NAME = @t_mix AS is_t_mix,
+         CHAR_LENGTH(TABLE_NAME)
+    FROM INFORMATION_SCHEMA.TABLES
+    WHERE TABLE_SCHEMA = 'test_bug39905165' ORDER BY is_t_bs;
+let $check_triggers =
+  SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE = @t_bs AS on_t_bs
+    FROM INFORMATION_SCHEMA.TRIGGERS
+    WHERE TRIGGER_SCHEMA = 'test_bug39905165';
+eval $check_tables;
+eval $check_triggers;
+PREPARE stmt FROM @check_rows;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+--echo # Dump of the whole database: table status, table structure and
+--echo # triggers are looked up with LIKE.
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file test_bug39905165
+DROP DATABASE test_bug39905165;
+CREATE DATABASE test_bug39905165;
+--exec $MYSQL test_bug39905165 < $dump_file
+USE test_bug39905165;
+eval $check_tables;
+eval $check_triggers;
+PREPARE stmt FROM @check_rows;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+--echo # Dump of tables selected on the command line: the actual table names
+--echo # are looked up with LIKE as well.
+let $t_bs = `SELECT @t_bs`;
+let $t_mix = `SELECT @t_mix`;
+--exec $MYSQL_DUMP --skip-comments --result-file=$dump_file test_bug39905165 '$t_bs' "$t_mix"
+DROP DATABASE test_bug39905165;
+CREATE DATABASE test_bug39905165;
+--exec $MYSQL test_bug39905165 < $dump_file
+USE test_bug39905165;
+eval $check_tables;
+eval $check_triggers;
+PREPARE stmt FROM @check_rows;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+# Cleanup
+--remove_file $dump_file
+DROP DATABASE test_bug39905165;
+USE test;

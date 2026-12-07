@@ -1,0 +1,17 @@
+--source include/have_debug.inc
+--source include/have_plugin_auth.inc
+
+--echo #
+--echo # Bug#39832236: authsm_excess_factor pretends the client is already on
+--echo # the last legal factor (MAX_AUTHENTICATION_FACTOR - 1). The server's
+--echo # AuthNextFactor for the real second factor must then be rejected with
+--echo # CR_MALFORMED_PACKET before current_factor_index walks off
+--echo # client_auth_info[].
+--echo #
+
+--source include/bug39832236_setup.inc
+
+--error 1
+--exec MYSQL_DEBUG=d,authsm_excess_factor $MYSQL --user=mfa39832236 --password=factor1 --password2=factor2 --enable-cleartext-plugin -e "SELECT 1" 2>&1
+
+--source include/bug39832236_cleanup.inc

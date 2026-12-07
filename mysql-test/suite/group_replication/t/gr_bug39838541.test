@@ -1,0 +1,114 @@
+################################################################################
+# Bug#39838541: Group Replication UDF may point to unloaded plugin code
+#
+# UNINSTALL PLUGIN group_replication ignored failures from unregister_udfs().
+# If a statement was using a Group Replication UDF, the UDF stayed registered
+# after the plugin library was unloaded, so evaluating it called into
+# unloaded code.
+#
+# Validate that UNINSTALL PLUGIN waits until a UDF in use is released, that
+# new UDF executions are rejected meanwhile, and that the UDF is unregistered
+# afterwards.
+#
+# Test:
+# 0. The test requires two servers, only server1 is used. Group
+#    Replication is not started.
+# 1. Hold a user lock, so a statement using a Group Replication UDF blocks
+#    after the UDF is initialized.
+# 2. Run SELECT GET_LOCK(...), group_replication_reset_member_actions() and
+#    wait until it waits for the user lock. The UDF is now in use.
+# 3. Run UNINSTALL PLUGIN group_replication and wait until it waits for the
+#    UDF reference to be released.
+# 4. A new execution of a Group Replication UDF is rejected.
+# 5. Release the user lock. The UDF statement completes and UNINSTALL PLUGIN
+#    finishes. Without the fix, UNINSTALL PLUGIN does not wait and the UDF
+#    is evaluated after the plugin library was unloaded.
+# 6. The UDF no longer exists.
+# 7. Cleanup.
+################################################################################
+--source include/have_debug_sync.inc
+--source include/force_restart.inc
+--source include/have_group_replication_plugin.inc
+--let $rpl_skip_group_replication_start= 1
+--source include/group_replication.inc
+
+
+--echo
+--echo ############################################################
+--echo # 1. Hold a user lock, so a statement using a Group
+--echo #    Replication UDF blocks after the UDF is initialized.
+--let $rpl_connection_name= server1
+--source include/rpl_connection.inc
+SELECT GET_LOCK('gr_udf_lock', 0);
+
+
+--echo
+--echo ############################################################
+--echo # 2. Run a statement using a Group Replication UDF and wait
+--echo #    until it waits for the user lock.
+--let $rpl_connection_name= server_1
+--source include/rpl_connection.inc
+--send SELECT GET_LOCK('gr_udf_lock', 300) AS l, group_replication_reset_member_actions() AS r
+
+--let $rpl_connection_name= server1
+--source include/rpl_connection.inc
+--let $wait_condition= SELECT COUNT(*) = 1 FROM information_schema.processlist WHERE state = 'User lock' AND info LIKE '%group_replication_reset_member_actions%'
+--source include/wait_condition.inc
+
+
+--echo
+--echo ############################################################
+--echo # 3. Run UNINSTALL PLUGIN group_replication and wait until it
+--echo #    waits for the UDF reference to be released.
+--let $rpl_connection_name= server_1_1
+--source include/rpl_connection.inc
+SET DEBUG_SYNC= 'group_replication_udf_unregister_wait SIGNAL uninstall_waiting';
+--send UNINSTALL PLUGIN group_replication
+
+--let $rpl_connection_name= server1
+--source include/rpl_connection.inc
+SET DEBUG_SYNC= 'now WAIT_FOR uninstall_waiting TIMEOUT 60';
+
+
+--echo
+--echo ############################################################
+--echo # 4. A new execution of a Group Replication UDF is rejected.
+--error ER_CANT_INITIALIZE_UDF
+SELECT group_replication_reset_member_actions();
+
+
+--echo
+--echo ############################################################
+--echo # 5. Release the user lock. The UDF statement completes and
+--echo #    UNINSTALL PLUGIN finishes.
+SELECT RELEASE_LOCK('gr_udf_lock');
+
+--let $rpl_connection_name= server_1
+--source include/rpl_connection.inc
+--reap
+
+--let $rpl_connection_name= server_1_1
+--source include/rpl_connection.inc
+--reap
+SET DEBUG_SYNC= 'RESET';
+
+
+--echo
+--echo ############################################################
+--echo # 6. The UDF no longer exists.
+--let $rpl_connection_name= server1
+--source include/rpl_connection.inc
+--error ER_SP_DOES_NOT_EXIST
+SELECT group_replication_reset_member_actions();
+
+--let $assert_text= The Group Replication plugin is uninstalled
+--let $assert_cond= "[SELECT COUNT(*) FROM information_schema.plugins WHERE plugin_name = \'group_replication\']" = 0
+--source include/assert.inc
+
+
+--echo
+--echo ############################################################
+--echo # 7. Cleanup.
+SET DEBUG_SYNC= 'RESET';
+--source include/install_group_replication_plugin.inc
+--source include/group_replication_end.inc

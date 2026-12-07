@@ -1,0 +1,84 @@
+#
+# Bug#38547442: Assertion failure: fts0fts.cc:2447:result != FTS_INVALID
+#
+# UPDATE IGNORE on a parent table cascades into a child table with a
+# FULLTEXT index. The child row is updated by the cascade (which records
+# FTS operations for it), but then the update of the child row fails with
+# an error that IGNORE turns into a warning (a second foreign key of the
+# child has no matching parent row). InnoDB rolls back to its internal
+# savepoint, but used to leave the stale FTS state of the last statement.
+# A later statement of the same transaction touching the same child rows
+# then caused an invalid FTS state transition (DELETE -> DELETE).
+#
+CREATE TABLE p (
+a INT NOT NULL,
+b VARCHAR(20) NOT NULL,
+PRIMARY KEY (a, b)
+) ENGINE=InnoDB;
+CREATE TABLE q (
+b VARCHAR(20) NOT NULL PRIMARY KEY
+) ENGINE=InnoDB;
+CREATE TABLE c (
+id INT NOT NULL PRIMARY KEY,
+a INT NOT NULL,
+b VARCHAR(20) NOT NULL,
+FULLTEXT KEY ft (b),
+FOREIGN KEY (a, b) REFERENCES p (a, b) ON UPDATE CASCADE,
+FOREIGN KEY (b) REFERENCES q (b)
+) ENGINE=InnoDB;
+INSERT INTO q VALUES ('alpha'), ('beta'), ('gamma');
+INSERT INTO p VALUES (1, 'alpha'), (2, 'beta'), (3, 'gamma');
+INSERT INTO c VALUES (1, 1, 'alpha'), (2, 2, 'beta'), (3, 3, 'gamma');
+# 'delta' is not in q, so every cascaded update fails and is ignored.
+BEGIN;
+UPDATE IGNORE p SET b = 'delta';
+Warnings:
+Warning	1452	Cannot add or update a child row: a foreign key constraint fails (`test`.`c`, CONSTRAINT `c_ibfk_2` FOREIGN KEY (`b`) REFERENCES `q` (`b`))
+Warning	1452	Cannot add or update a child row: a foreign key constraint fails (`test`.`c`, CONSTRAINT `c_ibfk_2` FOREIGN KEY (`b`) REFERENCES `q` (`b`))
+Warning	1452	Cannot add or update a child row: a foreign key constraint fails (`test`.`c`, CONSTRAINT `c_ibfk_2` FOREIGN KEY (`b`) REFERENCES `q` (`b`))
+# The same rows are touched again in the same transaction.
+UPDATE IGNORE p SET b = 'delta';
+Warnings:
+Warning	1452	Cannot add or update a child row: a foreign key constraint fails (`test`.`c`, CONSTRAINT `c_ibfk_2` FOREIGN KEY (`b`) REFERENCES `q` (`b`))
+Warning	1452	Cannot add or update a child row: a foreign key constraint fails (`test`.`c`, CONSTRAINT `c_ibfk_2` FOREIGN KEY (`b`) REFERENCES `q` (`b`))
+Warning	1452	Cannot add or update a child row: a foreign key constraint fails (`test`.`c`, CONSTRAINT `c_ibfk_2` FOREIGN KEY (`b`) REFERENCES `q` (`b`))
+COMMIT;
+SELECT * FROM p ORDER BY a;
+a	b
+1	alpha
+2	beta
+3	gamma
+SELECT * FROM c ORDER BY id;
+id	a	b
+1	1	alpha
+2	2	beta
+3	3	gamma
+# The skipped rows must still be found through the FTS index.
+SELECT id FROM c WHERE MATCH(b) AGAINST ('alpha' IN BOOLEAN MODE);
+id
+1
+SELECT id FROM c WHERE MATCH(b) AGAINST ('beta' IN BOOLEAN MODE);
+id
+2
+SELECT id FROM c WHERE MATCH(b) AGAINST ('gamma' IN BOOLEAN MODE);
+id
+3
+SELECT id FROM c WHERE MATCH(b) AGAINST ('delta' IN BOOLEAN MODE);
+id
+# A successful cascade must still maintain the FTS index.
+UPDATE p SET b = 'gamma' WHERE a = 1;
+SELECT * FROM c ORDER BY id;
+id	a	b
+1	1	gamma
+2	2	beta
+3	3	gamma
+SELECT id FROM c WHERE MATCH(b) AGAINST ('alpha' IN BOOLEAN MODE);
+id
+SELECT id FROM c WHERE MATCH(b) AGAINST ('gamma' IN BOOLEAN MODE);
+id
+1
+3
+CHECK TABLE c;
+Table	Op	Msg_type	Msg_text
+test.c	check	status	OK
+DROP TABLE c, p, q;

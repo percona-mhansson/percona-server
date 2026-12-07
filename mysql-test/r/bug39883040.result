@@ -1,0 +1,25 @@
+CREATE USER 'u_caching_sha2'@'%' IDENTIFIED WITH caching_sha2_password BY 'abcd';
+CREATE USER 'u_sha256'@'%' IDENTIFIED WITH sha256_password BY 'abcd';
+# Sanity check: a valid public key works over a non-TLS connection
+mysql: [Warning] Using a password on the command line interface can be insecure.
+CURRENT_USER()
+u_caching_sha2@%
+mysql: [Warning] Using a password on the command line interface can be insecure.
+CURRENT_USER()
+u_sha256@%
+# Empty the caching_sha2_password cache to force the RSA (full auth) path
+FLUSH PRIVILEGES;
+# caching_sha2_password with an oversized public key must fail cleanly
+Pattern "ERROR 2000 \(HY000\): Unknown MySQL error" found
+# The client must not overflow its stack buffer (ASAN builds)
+Pattern "AddressSanitizer: stack-buffer-overflow on" not found
+# sha256_password with an oversized public key must fail cleanly
+Pattern "ERROR 2000 \(HY000\): Unknown MySQL error" found
+# The client must not overflow its stack buffer (ASAN builds)
+Pattern "AddressSanitizer: stack-buffer-overflow on" not found
+# The server is still usable afterwards with a valid key
+mysql: [Warning] Using a password on the command line interface can be insecure.
+CURRENT_USER()
+u_caching_sha2@%
+DROP USER 'u_caching_sha2'@'%';
+DROP USER 'u_sha256'@'%';

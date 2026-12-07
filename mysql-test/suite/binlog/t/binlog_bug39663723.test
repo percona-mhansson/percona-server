@@ -1,0 +1,57 @@
+# ==== Purpose ====
+#
+# Index files are rewritten crash-safely: the new content is written to
+# <index>_crash_safe, which then replaces the index file. The crash-safe
+# file was opened without O_TRUNC, so when a longer crash-safe file was
+# left over (e.g. after a crash before it replaced the index file), a
+# shorter rewrite kept the stale tail of the old file. After PURGE BINARY
+# LOGS the index then listed logs that had been purged.
+#
+# ==== Requirements ====
+#
+# R1. After PURGE BINARY LOGS, the index lists only the remaining binary
+#     logs, even if a longer crash-safe index file is left over.
+#
+# ==== Implementation ====
+#
+# 1. Create four binary logs.
+# 2. Copy the index file to <index>_crash_safe to simulate a leftover
+#    crash-safe index file.
+# 3. PURGE BINARY LOGS TO the active log. remove_logs_from_index() writes
+#    the one remaining entry to the crash-safe index file and moves it over
+#    the index file.
+# 4. Verify that only the active log is listed.
+#
+# ==== References ====
+#
+# Bug#39663723 rpl_atomic_ddl sporadically fails on PB2
+
+--source include/have_log_bin.inc
+--source include/have_binlog_format_row.inc
+
+--let $index_file = `SELECT @@GLOBAL.log_bin_index`
+--let $crash_safe_index_file = `SELECT CONCAT(@@GLOBAL.log_bin_index, '_crash_safe')`
+
+RESET MASTER;
+FLUSH BINARY LOGS;
+FLUSH BINARY LOGS;
+FLUSH BINARY LOGS;
+--replace_column 2 # 3 #
+SHOW BINARY LOGS;
+
+--echo # Simulate a leftover crash-safe index file listing all four logs
+--copy_file $index_file $crash_safe_index_file
+
+--echo # Rewrite the index with a single entry
+PURGE BINARY LOGS TO 'binlog.000004';
+
+--echo # Only the active log must be listed
+--replace_column 2 # 3 #
+SHOW BINARY LOGS;
+
+--echo # The crash-safe index file was moved over the index file
+--error 1
+--file_exists $crash_safe_index_file
+
+# Cleanup
+RESET MASTER;

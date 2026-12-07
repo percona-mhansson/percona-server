@@ -1,0 +1,71 @@
+--echo #
+--echo # Bug#36999166 ALTER TABLE ... IMPORT TABLESPACE may cause unsafe reads
+--echo #
+# A read view opened before IMPORT committed must not try to reach the
+# undo log of the imported records (it is not imported). The imported
+# indexes have to look as created by the IMPORT transaction instead.
+
+--source include/count_sessions.inc
+
+let MYSQLD_DATADIR = `SELECT @@datadir`;
+
+CREATE TABLE t1 (a INT PRIMARY KEY, b INT, KEY k_b (b)) ENGINE = InnoDB;
+INSERT INTO t1 VALUES (1, 10), (2, 20), (3, 30);
+
+CREATE TABLE t2 (a INT PRIMARY KEY, b INT, KEY k_b (b)) ENGINE = InnoDB
+PARTITION BY HASH (a) PARTITIONS 2;
+INSERT INTO t2 VALUES (1, 10), (2, 20), (3, 30), (4, 40);
+
+FLUSH TABLES t1, t2 FOR EXPORT;
+perl;
+require 'include/innodb-util.inc';
+ib_backup_tablespaces("test", "t1", "t2#p#p0", "t2#p#p1");
+EOF
+UNLOCK TABLES;
+
+ALTER TABLE t1 DISCARD TABLESPACE;
+ALTER TABLE t2 DISCARD TABLESPACE;
+perl;
+require 'include/innodb-util.inc';
+ib_discard_tablespaces("test", "t1", "t2#p#p0", "t2#p#p1");
+ib_restore_tablespaces("test", "t1", "t2#p#p0", "t2#p#p1");
+EOF
+
+--connect (con1, localhost, root,, test)
+START TRANSACTION WITH CONSISTENT SNAPSHOT;
+
+--connection default
+ALTER TABLE t1 IMPORT TABLESPACE;
+ALTER TABLE t2 IMPORT TABLESPACE;
+SELECT * FROM t1 ORDER BY a;
+SELECT * FROM t2 ORDER BY a;
+
+--connection con1
+--echo # The read view is older than IMPORT, so the indexes are not usable.
+# k_b covers all columns, so force each index explicitly.
+--error ER_TABLE_DEF_CHANGED
+SELECT * FROM t1 FORCE INDEX (PRIMARY);
+--error ER_TABLE_DEF_CHANGED
+SELECT b FROM t1 FORCE INDEX (k_b) WHERE b > 0;
+--error ER_TABLE_DEF_CHANGED
+SELECT * FROM t2 FORCE INDEX (PRIMARY);
+--error ER_TABLE_DEF_CHANGED
+SELECT b FROM t2 FORCE INDEX (k_b) WHERE b > 0;
+COMMIT;
+
+--echo # A new read view sees the imported rows.
+START TRANSACTION WITH CONSISTENT SNAPSHOT;
+SELECT * FROM t1 FORCE INDEX (PRIMARY) ORDER BY a;
+SELECT b FROM t1 FORCE INDEX (k_b) WHERE b > 0 ORDER BY b;
+SELECT * FROM t2 FORCE INDEX (PRIMARY) ORDER BY a;
+SELECT b FROM t2 FORCE INDEX (k_b) WHERE b > 0 ORDER BY b;
+COMMIT;
+
+--disconnect con1
+--connection default
+
+DROP TABLE t1, t2;
+--remove_files_wildcard $MYSQLTEST_VARDIR/tmp t*.ibd
+--remove_files_wildcard $MYSQLTEST_VARDIR/tmp t*.cfg
+
+--source include/wait_until_count_sessions.inc

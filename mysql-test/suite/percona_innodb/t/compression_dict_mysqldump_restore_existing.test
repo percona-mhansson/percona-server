@@ -1,0 +1,75 @@
+--echo #
+--echo # Restoring a dump taken with --enable-compressed-columns-with-dictionaries
+--echo # over the same, still existing, tables must succeed and leave the
+--echo # dictionary and the tables using it consistent.
+--echo #
+
+CREATE DATABASE db1;
+CREATE COMPRESSION_DICTIONARY d2('abc');
+CREATE TABLE db1.t1 (
+  id INT PRIMARY KEY,
+  a BLOB COLUMN_FORMAT COMPRESSED WITH COMPRESSION_DICTIONARY d2
+) ENGINE=InnoDB;
+CREATE TABLE db1.t2 (
+  id INT PRIMARY KEY,
+  a BLOB COLUMN_FORMAT COMPRESSED WITH COMPRESSION_DICTIONARY d2
+) ENGINE=InnoDB;
+INSERT INTO db1.t1 VALUES (1, REPEAT('abc', 1000)), (2, 'abc');
+INSERT INTO db1.t2 VALUES (1, REPEAT('abc', 2000)), (2, 'xyz');
+
+--let $dump_file= $MYSQLTEST_VARDIR/tmp/compression_dict_restore_existing.sql
+--exec $MYSQL_DUMP --skip-comments --enable-compressed-columns-with-dictionaries --result_file=$dump_file --databases db1
+
+--echo # Restore the dump while db1.t1, db1.t2 and d2 still exist
+--exec $MYSQL < $dump_file
+
+--echo # The dictionary and its references are consistent
+SELECT dict_name, dict_data FROM information_schema.compression_dictionary;
+SELECT table_schema, table_name, column_name, dict_name
+  FROM information_schema.compression_dictionary_tables
+  ORDER BY table_name;
+
+--echo # The tables can be reopened and hold the dumped data
+FLUSH TABLES;
+SELECT id, LENGTH(a), LEFT(a, 6) FROM db1.t1 ORDER BY id;
+SELECT id, LENGTH(a), LEFT(a, 6) FROM db1.t2 ORDER BY id;
+SHOW CREATE TABLE db1.t1;
+SHOW CREATE TABLE db1.t2;
+
+--echo # Restoring a second time works as well
+--exec $MYSQL < $dump_file
+FLUSH TABLES;
+SELECT COUNT(*) FROM db1.t1;
+SELECT COUNT(*) FROM db1.t2;
+--remove_file $dump_file
+
+--echo # A dictionary shared by tables in several dumped databases
+CREATE DATABASE db2;
+CREATE TABLE db2.t3 (
+  id INT PRIMARY KEY,
+  a BLOB COLUMN_FORMAT COMPRESSED WITH COMPRESSION_DICTIONARY d2
+) ENGINE=InnoDB;
+INSERT INTO db2.t3 VALUES (1, REPEAT('abc', 3000));
+
+--exec $MYSQL_DUMP --skip-comments --enable-compressed-columns-with-dictionaries --result_file=$dump_file --databases db1 db2
+--exec $MYSQL < $dump_file
+FLUSH TABLES;
+SELECT COUNT(*) FROM db1.t1;
+SELECT COUNT(*) FROM db1.t2;
+SELECT id, LENGTH(a) FROM db2.t3;
+--remove_file $dump_file
+
+--echo # A dump of db1.t1 alone keeps d2, which db1.t2 and db2.t3 also use,
+--echo # and leaves those tables alone
+--exec $MYSQL_DUMP --skip-comments --enable-compressed-columns-with-dictionaries --result_file=$dump_file db1 t1
+--exec $MYSQL db1 < $dump_file
+FLUSH TABLES;
+SELECT COUNT(*) FROM db1.t1;
+SELECT COUNT(*) FROM db1.t2;
+SELECT id, LENGTH(a) FROM db2.t3;
+--remove_file $dump_file
+
+# Cleanup
+DROP DATABASE db1;
+DROP DATABASE db2;
+DROP COMPRESSION_DICTIONARY d2;

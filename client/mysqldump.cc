@@ -39,6 +39,7 @@
 #include <forward_list>
 #include <list>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -269,6 +270,15 @@ bool seen_views = false;
 collation_unordered_set<string> *ignore_table;
 
 static collation_unordered_set<std::string> *processed_compression_dictionaries;
+
+/*
+  What the dump contains, used to find the tables that must be dropped
+  before a compression dictionary is: the database names given on the
+  command line (with --databases, or the one database otherwise) and, when
+  only some tables of one database are dumped, their names.
+*/
+static char **dump_db_names = nullptr;
+static std::set<std::string> dump_selected_table_names;
 
 static std::list<std::string> skipped_keys_list;
 static std::list<std::string> alter_constraints_list;
@@ -3564,6 +3574,87 @@ cleanup:
 }
 
 /**
+  Tells whether a table is part of this dump.
+
+  @param db     database name
+  @param table  table name
+
+  @retval true  the table is dumped
+*/
+static bool is_table_in_dump(const char *db, const char *table) {
+  if (ignore_table->count(std::string(db) + "." + table) != 0) return false;
+  if (opt_alldbs) return true;
+  assert(dump_db_names != nullptr && dump_db_names[0] != nullptr);
+  if (opt_databases) {
+    for (char **name = dump_db_names; *name != nullptr; ++name)
+      if (strcmp(*name, db) == 0) return true;
+    return false;
+  }
+  if (strcmp(dump_db_names[0], db) != 0) return false;
+  return dump_selected_table_names.empty() ||
+         dump_selected_table_names.count(table) != 0;
+}
+
+/**
+  Prints "DROP TABLE IF EXISTS ..." for every table that uses a compression
+  dictionary, if all of them are part of this dump. A dictionary cannot be
+  dropped while a table still uses it, and it must be created before the
+  first table that uses it, so restoring the dump over existing tables needs
+  all of them dropped before the dictionary is. If a table outside the dump
+  uses the dictionary, nothing is printed: the dictionary must then be kept.
+
+  @param sql_file   output file
+  @param hex_name   dictionary name as a hex string
+
+  @retval true   the tables were dropped, the dictionary can be dropped too
+  @retval false  the dictionary must not be dropped
+*/
+static bool print_drop_tables_using_compression_dictionary(
+    FILE *sql_file, const char *hex_name) {
+  static const constexpr char get_zip_dict_tables_stmt[] =
+      "SELECT DISTINCT `TABLE_SCHEMA`, `TABLE_NAME` "
+      "FROM `INFORMATION_SCHEMA`.`COMPRESSION_DICTIONARY_TABLES` "
+      "WHERE `DICT_NAME` = _utf8mb4 X'%s' "
+      "ORDER BY `TABLE_SCHEMA`, `TABLE_NAME`";
+
+  char query_buff[QUERY_LENGTH];
+  snprintf(query_buff, sizeof(query_buff), get_zip_dict_tables_stmt, hex_name);
+
+  MYSQL_RES *result = nullptr;
+  if (mysql_query_with_error_report(mysql, &result, query_buff)) return false;
+
+  std::list<std::pair<std::string, std::string>> tables;
+  MYSQL_ROW row;
+  while ((row = mysql_fetch_row(result)) != nullptr) {
+    if (!is_table_in_dump(row[0], row[1])) {
+      mysql_free_result(result);
+      return false;
+    }
+    tables.emplace_back(row[0], row[1]);
+  }
+  mysql_free_result(result);
+
+  /*
+    A dump of a single database has no USE statements and may be restored
+    into another database, so its table names are not qualified.
+  */
+  const bool qualify = opt_databases || opt_alldbs;
+  for (const auto &table : tables) {
+    char db_buff[NAME_LEN * 2 + 3];
+    char table_buff[NAME_LEN * 2 + 3];
+    if (qualify)
+      fprintf(sql_file, "DROP TABLE IF EXISTS %s.%s;\n",
+              quote_name(table.first.c_str(), db_buff, false),
+              quote_name(table.second.c_str(), table_buff, false));
+    else
+      fprintf(sql_file, "DROP TABLE IF EXISTS %s;\n",
+              quote_name(table.second.c_str(), table_buff, false));
+    check_io(sql_file);
+  }
+  return true;
+}
+
+/**
    Prints "CREATE COMPRESSION_DICTIONARY ..." statement for the specified
    dictionary name if this is the first time this dictionary is referenced.
 
@@ -3640,9 +3731,15 @@ static void print_optional_create_compression_dictionary(
     /*
       We print DROP COMPRESSION_DICTIONARY only if no --tab
       (file per table option) and no --skip-add-drop-compression-dictionary
-      were specified
+      were specified. With DROP TABLE statements (--add-drop-table), the
+      tables using the dictionary are dropped first, and the dictionary is
+      kept if a table outside the dump uses it.
     */
-    if (path == nullptr && opt_drop_compression_dictionary) {
+    const bool drop_dictionary =
+        path == nullptr && opt_drop_compression_dictionary &&
+        (!opt_drop ||
+         print_drop_tables_using_compression_dictionary(sql_file, hex_name));
+    if (drop_dictionary) {
       fprintf(sql_file,
                     "/*!"  STRINGIFY_ARG(FIRST_SUPPORTED_COMPRESSED_COLUMNS_VERSION)
                     " DROP COMPRESSION_DICTIONARY IF EXISTS %s */;\n",
@@ -3651,10 +3748,12 @@ static void print_optional_create_compression_dictionary(
     }
 
     /*
-      Whether IF NOT EXISTS is added to CREATE COMPRESSION_DICTIONARY
-      depends on the --add-drop-compression-dictionary /
-      --skip-add-drop-compression-dictionary options.
+      IF NOT EXISTS is added to CREATE COMPRESSION_DICTIONARY with --tab, and
+      when the dictionary should have been dropped but is kept because a
+      table outside the dump uses it.
     */
+    const bool create_if_not_exists =
+        path != nullptr || (opt_drop_compression_dictionary && !drop_dictionary);
     fprintf(sql_file,
                 "/*!"  STRINGIFY_ARG(FIRST_SUPPORTED_COMPRESSED_COLUMNS_VERSION)
                 " SET @compression_dictionary_data = X'%s' */;\n"
@@ -3663,7 +3762,7 @@ static void print_optional_create_compression_dictionary(
                 " (@compression_dictionary_data) */;\n"
                 "/*!"  STRINGIFY_ARG(FIRST_SUPPORTED_COMPRESSED_COLUMNS_VERSION)
                 " SET @compression_dictionary_data = NULL */;\n",
-                hex_data, path != 0 ? "IF NOT EXISTS " : "",
+                hex_data, create_if_not_exists ? "IF NOT EXISTS " : "",
                 quoted_dictionary_name);
     fputs("/*!40101 SET character_set_client = @saved_cs_client */;\n",
           sql_file);
@@ -6200,6 +6299,8 @@ static int dump_selected_tables(char *db, char **table_names, int tables) {
     }
   }
   end = pos;
+  for (pos = dump_tables; pos < end; pos++)
+    dump_selected_table_names.emplace(*pos);
 
   /* Can't LOCK TABLES in I_S / P_S, so don't try. */
   if (lock_tables &&
@@ -7692,6 +7793,7 @@ int main(int argc, char **argv) {
     if (!opt_alltspcs && !opt_notspcs) dump_all_tablespaces();
     dump_all_databases();
   } else {
+    dump_db_names = argv;
     // Check all arguments meet length condition. Currently database and table
     // names are limited to NAME_LEN bytes and stack-based buffers assumes
     // that escaped name will be not longer than NAME_LEN*2 + 2 bytes long.

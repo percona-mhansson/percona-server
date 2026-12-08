@@ -1,0 +1,92 @@
+#
+# Restoring a dump taken with --enable-compressed-columns-with-dictionaries
+# over the same, still existing, tables must succeed and leave the
+# dictionary and the tables using it consistent.
+#
+CREATE DATABASE db1;
+CREATE COMPRESSION_DICTIONARY d2('abc');
+CREATE TABLE db1.t1 (
+id INT PRIMARY KEY,
+a BLOB COLUMN_FORMAT COMPRESSED WITH COMPRESSION_DICTIONARY d2
+) ENGINE=InnoDB;
+CREATE TABLE db1.t2 (
+id INT PRIMARY KEY,
+a BLOB COLUMN_FORMAT COMPRESSED WITH COMPRESSION_DICTIONARY d2
+) ENGINE=InnoDB;
+INSERT INTO db1.t1 VALUES (1, REPEAT('abc', 1000)), (2, 'abc');
+INSERT INTO db1.t2 VALUES (1, REPEAT('abc', 2000)), (2, 'xyz');
+# Restore the dump while db1.t1, db1.t2 and d2 still exist
+# The dictionary and its references are consistent
+SELECT dict_name, dict_data FROM information_schema.compression_dictionary;
+DICT_NAME	DICT_DATA
+d2	abc
+SELECT table_schema, table_name, column_name, dict_name
+FROM information_schema.compression_dictionary_tables
+ORDER BY table_name;
+TABLE_SCHEMA	TABLE_NAME	COLUMN_NAME	DICT_NAME
+db1	t1	a	d2
+db1	t2	a	d2
+# The tables can be reopened and hold the dumped data
+FLUSH TABLES;
+SELECT id, LENGTH(a), LEFT(a, 6) FROM db1.t1 ORDER BY id;
+id	LENGTH(a)	LEFT(a, 6)
+1	3000	abcabc
+2	3	abc
+SELECT id, LENGTH(a), LEFT(a, 6) FROM db1.t2 ORDER BY id;
+id	LENGTH(a)	LEFT(a, 6)
+1	6000	abcabc
+2	3	xyz
+SHOW CREATE TABLE db1.t1;
+Table	Create Table
+t1	CREATE TABLE `t1` (
+  `id` int NOT NULL,
+  `a` blob /*!50633 COLUMN_FORMAT COMPRESSED WITH COMPRESSION_DICTIONARY `d2` */,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+SHOW CREATE TABLE db1.t2;
+Table	Create Table
+t2	CREATE TABLE `t2` (
+  `id` int NOT NULL,
+  `a` blob /*!50633 COLUMN_FORMAT COMPRESSED WITH COMPRESSION_DICTIONARY `d2` */,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+# Restoring a second time works as well
+FLUSH TABLES;
+SELECT COUNT(*) FROM db1.t1;
+COUNT(*)
+2
+SELECT COUNT(*) FROM db1.t2;
+COUNT(*)
+2
+# A dictionary shared by tables in several dumped databases
+CREATE DATABASE db2;
+CREATE TABLE db2.t3 (
+id INT PRIMARY KEY,
+a BLOB COLUMN_FORMAT COMPRESSED WITH COMPRESSION_DICTIONARY d2
+) ENGINE=InnoDB;
+INSERT INTO db2.t3 VALUES (1, REPEAT('abc', 3000));
+FLUSH TABLES;
+SELECT COUNT(*) FROM db1.t1;
+COUNT(*)
+2
+SELECT COUNT(*) FROM db1.t2;
+COUNT(*)
+2
+SELECT id, LENGTH(a) FROM db2.t3;
+id	LENGTH(a)
+1	9000
+# A dump of db1.t1 alone keeps d2, which db1.t2 and db2.t3 also use,
+# and leaves those tables alone
+FLUSH TABLES;
+SELECT COUNT(*) FROM db1.t1;
+COUNT(*)
+2
+SELECT COUNT(*) FROM db1.t2;
+COUNT(*)
+2
+SELECT id, LENGTH(a) FROM db2.t3;
+id	LENGTH(a)
+1	9000
+DROP DATABASE db1;
+DROP DATABASE db2;
+DROP COMPRESSION_DICTIONARY d2;

@@ -540,6 +540,7 @@ SET(SQL_SHARED_SOURCES
   rwlock_scoped_lock.cc
   sd_notify.cc
   sdi_utils.cc
+  server_lexer_context.cc
   session_tracker.cc
   set_var.cc
   sp.cc

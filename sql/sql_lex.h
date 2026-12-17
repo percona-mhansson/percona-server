@@ -72,6 +72,7 @@
 #include "sql/join_optimizer/materialize_path_parameters.h"
 #include "sql/json_duality_view/content_tree.h"  // destroy
 #include "sql/key_spec.h"                        // KEY_CREATE_INFO
+#include "sql/lexer_context.h"
 #include "sql/mdl.h"
 #include "sql/mem_root_array.h"  // Mem_root_array
 #include "sql/parse_location.h"
@@ -3494,10 +3495,15 @@ class Lex_input_stream {
   /**
      Object initializer. Must be called before usage.
 
+     @param context  Where the lexer gets its settings and memory, and
+                     sends its warnings. It must outlive this object.
+     @param buff     The statement text.
+     @param length   The length of @p buff.
+
      @retval false OK
      @retval true  Error
   */
-  bool init(THD *thd, const char *buff, size_t length);
+  bool init(Lexer_context *context, const char *buff, size_t length);
 
   void reset(const char *buff, size_t length);
 
@@ -3701,17 +3707,17 @@ class Lex_input_stream {
     return (uint)(m_body_utf8_ptr - m_body_utf8);
   }
 
-  void body_utf8_start(THD *thd, const char *begin_ptr);
+  void body_utf8_start(const char *begin_ptr);
   void body_utf8_append(const char *ptr);
   void body_utf8_append(const char *ptr, const char *end_ptr);
-  void body_utf8_append_literal(THD *thd, const LEX_STRING *txt,
+  void body_utf8_append_literal(const LEX_STRING *txt,
                                 const CHARSET_INFO *txt_cs,
                                 const char *end_ptr);
 
   uint get_lineno(const char *raw_ptr) const;
 
-  /** Current thread. */
-  THD *m_thd;
+  /** The lexer's environment: settings, memory and warnings. */
+  Lexer_context *m_context;
 
   /** Current line number. */
   uint yylineno;
@@ -3775,7 +3781,7 @@ class Lex_input_stream {
   void warn_on_deprecated_charset(const CHARSET_INFO *cs,
                                   const char *alias) const {
     if (!is_partial_parser()) {
-      ::warn_on_deprecated_charset(m_thd, cs, alias);
+      m_context->warn_deprecated_charset(cs, alias);
     }
   }
 
@@ -3786,7 +3792,7 @@ class Lex_input_stream {
   */
   void warn_on_deprecated_collation(const CHARSET_INFO *collation) const {
     if (!is_partial_parser()) {
-      ::warn_on_deprecated_collation(m_thd, collation);
+      m_context->warn_deprecated_collation(collation);
     }
   }
 
@@ -5073,6 +5079,40 @@ struct Parser_input {
 };
 
 /**
+  The server's Lexer_context: takes settings and memory from a session and
+  reports warnings to it.
+*/
+class Server_lexer_context final : public Lexer_context {
+ public:
+  Server_lexer_context() = default;
+  Server_lexer_context(const Server_lexer_context &) = delete;
+  Server_lexer_context &operator=(const Server_lexer_context &) = delete;
+
+  void set_thd(THD *thd) { m_thd = thd; }
+
+  sql_mode_t sql_mode() const override;
+  const CHARSET_INFO *charset() const override;
+  const CHARSET_INFO *default_collation_for_utf8mb4() const override;
+  unsigned long server_version() const override;
+  void *alloc(size_t size) override;
+  bool convert_string(LEX_STRING *to, const CHARSET_INFO *to_cs,
+                      const char *from, size_t from_length,
+                      const CHARSET_INFO *from_cs) override;
+  void warn_deprecated_syntax(const char *old_syntax,
+                              const char *replacement) override;
+  void warn_nested_comment() override;
+  void warn_no_space_after_version_comment() override;
+  void warn_deprecated_charset(const CHARSET_INFO *cs,
+                               const char *alias) override;
+  void warn_deprecated_collation(const CHARSET_INFO *collation) override;
+  void on_comment() override;
+  bool parse_optimizer_hints(Lex_input_stream *lip) override;
+
+ private:
+  THD *m_thd{nullptr};
+};
+
+/**
   Internal state of the parser.
   The complete state consist of:
   - input parameters that control the parser behavior
@@ -5099,7 +5139,8 @@ class Parser_state {
      @retval true  Error
   */
   bool init(THD *thd, const char *buff, size_t length) {
-    return m_lip.init(thd, buff, length);
+    m_lexer_context.set_thd(thd);
+    return m_lip.init(&m_lexer_context, buff, length);
   }
 
   void reset(const char *found_semicolon, size_t length) {
@@ -5122,6 +5163,8 @@ class Parser_state {
   PSI_digest_locker *m_digest_psi;
 
  private:
+  /// The lexer's view of the session. m_lip points to it.
+  Server_lexer_context m_lexer_context;
   bool m_comment;  ///< True if current query contains comments
 };
 

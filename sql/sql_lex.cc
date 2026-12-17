@@ -88,7 +88,7 @@ class PT_hint_list;
 extern int my_hint_parser_parse(THD *thd, Hint_scanner *scanner,
                                 PT_hint_list **ret);
 
-static int lex_one_token(Lexer_yystype *yylval, THD *thd);
+static int lex_one_token(Lexer_yystype *yylval, Lex_input_stream *lip);
 
 /**
   LEX_STRING constant for null-string to be used in parser and other places.
@@ -195,20 +195,21 @@ void struct_replica_connection::reset() {
   the server is processing large multi-statement queries.
 */
 
-bool Lex_input_stream::init(THD *thd, const char *buff, size_t length) {
+bool Lex_input_stream::init(Lexer_context *context, const char *buff,
+                            size_t length) {
   DBUG_EXECUTE_IF("bug42064_simulate_oom",
                   DBUG_SET("+d,simulate_out_of_memory"););
 
-  query_charset = thd->charset();
+  query_charset = context->charset();
 
-  m_cpp_buf = (char *)thd->alloc(length + 1);
+  m_cpp_buf = static_cast<char *>(context->alloc(length + 1));
 
   DBUG_EXECUTE_IF("bug42064_simulate_oom",
                   DBUG_SET("-d,bug42064_simulate_oom"););
 
   if (m_cpp_buf == nullptr) return true;
 
-  m_thd = thd;
+  m_context = context;
   reset(buff, length);
 
   return false;
@@ -255,7 +256,7 @@ void Lex_input_stream::reset(const char *buffer, size_t length) {
   m_cpp_utf8_processed_ptr = nullptr;
   next_state = MY_LEX_START;
   found_semicolon = nullptr;
-  ignore_space = m_thd->variables.sql_mode & MODE_IGNORE_SPACE;
+  ignore_space = m_context->sql_mode() & MODE_IGNORE_SPACE;
   stmt_prepare_mode = false;
   multi_statements = true;
   in_comment = NO_COMMENT;
@@ -270,20 +271,19 @@ void Lex_input_stream::reset(const char *buffer, size_t length) {
      statement;
   2) Determine the beginning of the body.
 
-  @param thd        Thread context.
   @param begin_ptr  Pointer to the start of the body in the pre-processed
                     buffer.
 */
 
-void Lex_input_stream::body_utf8_start(THD *thd, const char *begin_ptr) {
+void Lex_input_stream::body_utf8_start(const char *begin_ptr) {
   assert(begin_ptr);
   assert(m_cpp_buf <= begin_ptr && begin_ptr <= m_cpp_buf + m_buf_length);
 
   const size_t body_utf8_length =
-      (m_buf_length / thd->variables.character_set_client->mbminlen) *
+      (m_buf_length / m_context->charset()->mbminlen) *
       my_charset_utf8mb3_bin.mbmaxlen;
 
-  m_body_utf8 = (char *)thd->alloc(body_utf8_length + 1);
+  m_body_utf8 = static_cast<char *>(m_context->alloc(body_utf8_length + 1));
   m_body_utf8_ptr = m_body_utf8;
   *m_body_utf8_ptr = 0;
 
@@ -344,7 +344,6 @@ void Lex_input_stream::body_utf8_append(const char *ptr) {
   The operation converts the specified text literal to the utf8 and appends
   the result to the utf8-body.
 
-  @param thd      Thread context.
   @param txt      Text literal.
   @param txt_cs   Character set of the text literal.
   @param end_ptr  Pointer in the pre-processed buffer, to which
@@ -352,7 +351,7 @@ void Lex_input_stream::body_utf8_append(const char *ptr) {
                   operation.
 */
 
-void Lex_input_stream::body_utf8_append_literal(THD *thd, const LEX_STRING *txt,
+void Lex_input_stream::body_utf8_append_literal(const LEX_STRING *txt,
                                                 const CHARSET_INFO *txt_cs,
                                                 const char *end_ptr) {
   if (!m_cpp_utf8_processed_ptr) return;
@@ -360,8 +359,8 @@ void Lex_input_stream::body_utf8_append_literal(THD *thd, const LEX_STRING *txt,
   LEX_STRING utf_txt;
 
   if (!my_charset_same(txt_cs, &my_charset_utf8mb3_general_ci)) {
-    thd->convert_string(&utf_txt, &my_charset_utf8mb3_general_ci, txt->str,
-                        txt->length, txt_cs);
+    m_context->convert_string(&utf_txt, &my_charset_utf8mb3_general_ci,
+                              txt->str, txt->length, txt_cs);
   } else {
     utf_txt.str = txt->str;
     utf_txt.length = txt->length;
@@ -392,6 +391,89 @@ void Lex_input_stream::adjust_digest_by_numeric_column_token(ulonglong value) {
   if (m_digest != nullptr) {
     m_digest = digest_adjust_by_numeric_column_token(m_digest, value);
   }
+}
+
+Lexer_context::sql_mode_t Server_lexer_context::sql_mode() const {
+  return m_thd->variables.sql_mode;
+}
+
+const CHARSET_INFO *Server_lexer_context::charset() const {
+  return m_thd->charset();
+}
+
+const CHARSET_INFO *Server_lexer_context::default_collation_for_utf8mb4()
+    const {
+  return m_thd->variables.default_collation_for_utf8mb4;
+}
+
+unsigned long Server_lexer_context::server_version() const {
+  return MYSQL_VERSION_ID;
+}
+
+void *Server_lexer_context::alloc(size_t size) { return m_thd->alloc(size); }
+
+bool Server_lexer_context::convert_string(LEX_STRING *to,
+                                          const CHARSET_INFO *to_cs,
+                                          const char *from, size_t from_length,
+                                          const CHARSET_INFO *from_cs) {
+  return m_thd->convert_string(to, to_cs, from, from_length, from_cs);
+}
+
+void Server_lexer_context::warn_deprecated_syntax(const char *old_syntax,
+                                                  const char *replacement) {
+  if (replacement == nullptr)
+    push_deprecated_warn_no_replacement(m_thd, old_syntax);
+  else
+    push_deprecated_warn(m_thd, old_syntax, replacement);
+}
+
+void Server_lexer_context::warn_nested_comment() {
+  push_warning(m_thd, Sql_condition::SL_WARNING,
+               ER_WARN_DEPRECATED_SYNTAX_NO_REPLACEMENT,
+               ER_THD(m_thd, ER_WARN_DEPRECATED_NESTED_COMMENT_SYNTAX));
+}
+
+void Server_lexer_context::warn_no_space_after_version_comment() {
+  push_warning(m_thd, Sql_condition::SL_WARNING,
+               ER_WARN_NO_SPACE_VERSION_COMMENT,
+               ER_THD(m_thd, ER_WARN_NO_SPACE_VERSION_COMMENT));
+}
+
+void Server_lexer_context::warn_deprecated_charset(const CHARSET_INFO *cs,
+                                                   const char *alias) {
+  ::warn_on_deprecated_charset(m_thd, cs, alias);
+}
+
+void Server_lexer_context::warn_deprecated_collation(
+    const CHARSET_INFO *collation) {
+  ::warn_on_deprecated_collation(m_thd, collation);
+}
+
+void Server_lexer_context::on_comment() {
+  m_thd->m_parser_state->add_comment();
+}
+
+bool Server_lexer_context::parse_optimizer_hints(Lex_input_stream *lip) {
+  Hint_scanner hint_scanner(m_thd, lip->yylineno, lip->get_ptr(),
+                            lip->get_end_of_query() - lip->get_ptr(),
+                            lip->m_digest);
+  PT_hint_list *hint_list = nullptr;
+  const int rc = my_hint_parser_parse(m_thd, &hint_scanner, &hint_list);
+  if (rc == 2) return true;  // Bison's internal OOM error
+  if (rc == 1) {
+    /*
+      This branch is for 2 cases:
+      1. YYABORT in the hint parser grammar (we use it to process OOM errors),
+      2. open commentary error.
+    */
+    lip->start_token();  // adjust error message text pointer to "/*+"
+    return true;
+  }
+  lip->yylineno = hint_scanner.get_lineno();
+  lip->yySkipn(hint_scanner.get_ptr() - lip->get_ptr());
+  lip->yylval->optimizer_hints = hint_list;   // NULL in case of syntax error
+  lip->m_digest = hint_scanner.get_digest();  // NULL is digest buf. is full.
+  return false;
 }
 
 void LEX::assert_ok_set_current_query_block() {
@@ -898,26 +980,7 @@ static bool consume_optimizer_hints(Lex_input_stream *lip) {
     lip->yylineno += newlines;
     lip->yySkipn(whitespace);  // skip whitespace
 
-    Hint_scanner hint_scanner(lip->m_thd, lip->yylineno, lip->get_ptr(),
-                              lip->get_end_of_query() - lip->get_ptr(),
-                              lip->m_digest);
-    PT_hint_list *hint_list = nullptr;
-    const int rc = my_hint_parser_parse(lip->m_thd, &hint_scanner, &hint_list);
-    if (rc == 2) return true;  // Bison's internal OOM error
-    if (rc == 1) {
-      /*
-        This branch is for 2 cases:
-        1. YYABORT in the hint parser grammar (we use it to process OOM errors),
-        2. open commentary error.
-      */
-      lip->start_token();  // adjust error message text pointer to "/*+"
-      return true;
-    }
-    lip->yylineno = hint_scanner.get_lineno();
-    lip->yySkipn(hint_scanner.get_ptr() - lip->get_ptr());
-    lip->yylval->optimizer_hints = hint_list;   // NULL in case of syntax error
-    lip->m_digest = hint_scanner.get_digest();  // NULL is digest buf. is full.
-    return false;
+    return lip->m_context->parse_optimizer_hints(lip);
   } else
     return false;
 }
@@ -935,11 +998,11 @@ static int find_keyword(Lex_input_stream *lip, uint len, bool function) {
     lip->yylval->keyword.length = len;
 
     if ((symbol->tok == NOT_SYM) &&
-        (lip->m_thd->variables.sql_mode & MODE_HIGH_NOT_PRECEDENCE))
+        (lip->m_context->sql_mode() & MODE_HIGH_NOT_PRECEDENCE))
       return NOT2_SYM;
     if ((symbol->tok == OR_OR_SYM) &&
-        !(lip->m_thd->variables.sql_mode & MODE_PIPES_AS_CONCAT)) {
-      push_deprecated_warn(lip->m_thd, "|| as a synonym for OR", "OR");
+        !(lip->m_context->sql_mode() & MODE_PIPES_AS_CONCAT)) {
+      lip->m_context->warn_deprecated_syntax("|| as a synonym for OR", "OR");
       return OR2_SYM;
     }
 
@@ -995,7 +1058,7 @@ static LEX_STRING get_token(Lex_input_stream *lip, uint skip, uint length) {
   LEX_STRING tmp;
   lip->yyUnget();  // ptr points now after last token char
   tmp.length = lip->yytoklen = length;
-  tmp.str = lip->m_thd->strmake(lip->get_tok_start() + skip, tmp.length);
+  tmp.str = lip->m_context->strmake(lip->get_tok_start() + skip, tmp.length);
 
   lip->m_cpp_text_start = lip->get_cpp_tok_start() + skip;
   lip->m_cpp_text_end = lip->m_cpp_text_start + tmp.length;
@@ -1017,7 +1080,7 @@ static LEX_STRING get_quoted_token(Lex_input_stream *lip, uint skip,
   char *to;
   lip->yyUnget();  // ptr points now after last token char
   tmp.length = lip->yytoklen = length;
-  tmp.str = (char *)lip->m_thd->alloc(tmp.length + 1);
+  tmp.str = static_cast<char *>(lip->m_context->alloc(tmp.length + 1));
   from = lip->get_tok_start() + skip;
   to = tmp.str;
   end = to + length;
@@ -1043,7 +1106,7 @@ static LEX_STRING get_quoted_token(Lex_input_stream *lip, uint skip,
 static char *get_text(Lex_input_stream *lip, int pre_skip, int post_skip) {
   uchar c, sep;
   uint found_escape = 0;
-  const CHARSET_INFO *cs = lip->m_thd->charset();
+  const CHARSET_INFO *cs = lip->m_context->charset();
 
   lip->tok_bitmap = 0;
   sep = lip->yyGetLast();  // String should end with this
@@ -1058,7 +1121,7 @@ static char *get_text(Lex_input_stream *lip, int pre_skip, int post_skip) {
         continue;
       }
     }
-    if (c == '\\' && !(lip->m_thd->variables.sql_mode &
+    if (c == '\\' && !(lip->m_context->sql_mode() &
                        MODE_NO_BACKSLASH_ESCAPES)) {  // Escaped character
       found_escape = 1;
       if (lip->eof()) return nullptr;
@@ -1082,8 +1145,8 @@ static char *get_text(Lex_input_stream *lip, int pre_skip, int post_skip) {
       end -= post_skip;
       assert(end >= str);
 
-      if (!(start =
-                static_cast<char *>(lip->m_thd->alloc((uint)(end - str) + 1))))
+      if (!(start = static_cast<char *>(
+                lip->m_context->alloc((uint)(end - str) + 1))))
         return const_cast<char *>("");  // MEM_ROOT has set error flag
 
       lip->m_cpp_text_start = lip->get_cpp_tok_start() + pre_skip;
@@ -1103,7 +1166,7 @@ static char *get_text(Lex_input_stream *lip, int pre_skip, int post_skip) {
             str--;
             continue;
           }
-          if (!(lip->m_thd->variables.sql_mode & MODE_NO_BACKSLASH_ESCAPES) &&
+          if (!(lip->m_context->sql_mode() & MODE_NO_BACKSLASH_ESCAPES) &&
               *str == '\\' && str + 1 != end) {
             switch (*++str) {
               case 'n':
@@ -1164,7 +1227,7 @@ static char *get_text(Lex_input_stream *lip, int pre_skip, int post_skip) {
 static LEX_CSTRING get_dollar_quoted_text(Lex_input_stream *lip, int tag_len) {
   assert(lip->yyGetLast() == '$' && !lip->eof());
 
-  const CHARSET_INFO *cs = lip->m_thd->charset();
+  const CHARSET_INFO *cs = lip->m_context->charset();
 
   const uchar *left_delim = pointer_cast<const uchar *>(lip->get_tok_start());
   lip->yySkipn(tag_len + 1);  // skip beyond the 2nd '$'
@@ -1215,7 +1278,7 @@ uint Lex_input_stream::get_lineno(const char *raw_ptr) const {
   if (!(m_buf <= raw_ptr && raw_ptr <= m_end_of_query)) return 1;
 
   uint ret = 1;
-  const CHARSET_INFO *cs = m_thd->charset();
+  const CHARSET_INFO *cs = m_context->charset();
   for (const char *c = m_buf; c < raw_ptr; c++) {
     uint mb_char_len;
     if (use_mb(cs) && (mb_char_len = my_ismbchar(cs, c, m_end_of_query))) {
@@ -1345,10 +1408,7 @@ static bool consume_comment(Lex_input_stream *lip,
 
     if (remaining_recursions_permitted == 1) {
       if ((c == '/') && (lip->yyPeek() == '*')) {
-        push_warning(
-            lip->m_thd, Sql_condition::SL_WARNING,
-            ER_WARN_DEPRECATED_SYNTAX_NO_REPLACEMENT,
-            ER_THD(lip->m_thd, ER_WARN_DEPRECATED_NESTED_COMMENT_SYNTAX));
+        lip->m_context->warn_nested_comment();
         lip->yyUnput('(');  // Replace nested "/*..." with "(*..."
         lip->yySkip();      // and skip "("
         lip->yySkip();      /* Eat asterisk */
@@ -1448,7 +1508,7 @@ int my_sql_parser_lex(MY_SQL_PARSER_STYPE *yacc_yylval, POS *yylloc, THD *thd) {
     return token;
   }
 
-  token = lex_one_token(yylval, thd);
+  token = lex_one_token(yylval, lip);
   yylloc->cpp.start = lip->get_cpp_tok_start();
   yylloc->raw.start = lip->get_tok_start();
 
@@ -1461,7 +1521,7 @@ int my_sql_parser_lex(MY_SQL_PARSER_STYPE *yacc_yylval, POS *yylloc, THD *thd) {
         to transform the grammar into a LALR(1) grammar,
         which sql_yacc.yy can process.
       */
-      token = lex_one_token(yylval, thd);
+      token = lex_one_token(yylval, lip);
       switch (token) {
         case ROLLUP_SYM:
           yylloc->cpp.end = lip->get_cpp_ptr();
@@ -1490,14 +1550,14 @@ int my_sql_parser_lex(MY_SQL_PARSER_STYPE *yacc_yylval, POS *yylloc, THD *thd) {
   return token;
 }
 
-static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
+static int lex_one_token(Lexer_yystype *yylval, Lex_input_stream *lip) {
   uchar c = 0;
   bool comment_closed;
   int tokval, result_state;
   uint length;
   enum my_lex_states state;
-  Lex_input_stream *lip = &thd->m_parser_state->m_lip;
-  const CHARSET_INFO *cs = thd->charset();
+  Lexer_context *const context = lip->m_context;
+  const CHARSET_INFO *cs = context->charset();
   const my_lex_states *state_map = cs->state_maps->main_map;
   const uchar *ident_map = cs->ident_map;
 
@@ -1662,7 +1722,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
                 with a value of the default_collation_for_utf8mb4 system
                 variable:
               */
-              underscore_cs = thd->variables.default_collation_for_utf8mb4;
+              underscore_cs = context->default_collation_for_utf8mb4();
             }
             yylval->charset = underscore_cs;
             lip->m_underscore_cs = underscore_cs;
@@ -1675,7 +1735,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
 
         lip->body_utf8_append(lip->m_cpp_text_start);
 
-        lip->body_utf8_append_literal(thd, &yylval->lex_str, cs,
+        lip->body_utf8_append_literal(&yylval->lex_str, cs,
                                       lip->m_cpp_text_end);
 
         return (result_state);  // IDENT or IDENT_QUOTED
@@ -1688,9 +1748,8 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
           lip->next_state =
               MY_LEX_IDENT_START;  // Next is an ident (not a keyword)
           if (next_c == '$')       // We got .$ident
-            push_deprecated_warn_no_replacement(
-                lip->m_thd,
-                "$ as the first character of an unquoted identifier");
+            context->warn_deprecated_syntax(
+                "$ as the first character of an unquoted identifier", nullptr);
         } else  // Probably ` or "
           lip->next_state = MY_LEX_START;
 
@@ -1780,7 +1839,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
 
         lip->body_utf8_append(lip->m_cpp_text_start);
 
-        lip->body_utf8_append_literal(thd, &yylval->lex_str, cs,
+        lip->body_utf8_append_literal(&yylval->lex_str, cs,
                                       lip->m_cpp_text_end);
 
         return (result_state);
@@ -1820,7 +1879,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
 
         lip->body_utf8_append(lip->m_cpp_text_start);
 
-        lip->body_utf8_append_literal(thd, &yylval->lex_str, cs,
+        lip->body_utf8_append_literal(&yylval->lex_str, cs,
                                       lip->m_cpp_text_end);
 
         return (IDENT_QUOTED);
@@ -1910,7 +1969,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
         return (tokval);
 
       case MY_LEX_STRING_OR_DELIMITER:
-        if (thd->variables.sql_mode & MODE_ANSI_QUOTES) {
+        if (context->sql_mode() & MODE_ANSI_QUOTES) {
           state = MY_LEX_USER_VARIABLE_DELIMITER;
           break;
         }
@@ -1926,7 +1985,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
         lip->body_utf8_append(lip->m_cpp_text_start);
 
         lip->body_utf8_append_literal(
-            thd, &yylval->lex_str,
+            &yylval->lex_str,
             lip->m_underscore_cs ? lip->m_underscore_cs : cs,
             lip->m_cpp_text_end);
 
@@ -1935,7 +1994,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
         return (TEXT_STRING);
 
       case MY_LEX_COMMENT:  //  Comment
-        thd->m_parser_state->add_comment();
+        context->on_comment();
         while ((c = lip->yyGet()) != '\n' && c)
           ;
         lip->yyUnget();        // Safety against eof
@@ -1946,7 +2005,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
           state = MY_LEX_CHAR;  // Probable division
           break;
         }
-        thd->m_parser_state->add_comment();
+        context->on_comment();
         /* Reject '/' '*', since we might need to turn off the echo */
         lip->yyUnget();
 
@@ -1988,13 +2047,11 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
                 my_isspace(cs, lip->yyPeekn(6))) {
               version_str[5] = lip->yyPeekn(5);
             } else if (!my_isspace(cs, lip->yyPeekn(5))) {
-              push_warning(thd, Sql_condition::SL_WARNING,
-                           ER_WARN_NO_SPACE_VERSION_COMMENT,
-                           ER_THD(thd, ER_WARN_NO_SPACE_VERSION_COMMENT));
+              context->warn_no_space_after_version_comment();
             }
 
             ulong version = strtol(version_str, nullptr, 10);
-            if (version <= MYSQL_VERSION_ID) {
+            if (version <= context->server_version()) {
               /* Accept ('M') 'M' 'm' 'm' 'd' 'd' */
               lip->yySkipn(strlen(version_str));
               /* Expand the content of the special comment as real code */
@@ -2021,10 +2078,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
           }
         } else {
           if (lip->in_comment != NO_COMMENT) {
-            push_warning(
-                lip->m_thd, Sql_condition::SL_WARNING,
-                ER_WARN_DEPRECATED_SYNTAX_NO_REPLACEMENT,
-                ER_THD(lip->m_thd, ER_WARN_DEPRECATED_NESTED_COMMENT_SYNTAX));
+            context->warn_nested_comment();
           }
           lip->in_comment = PRESERVE_COMMENT;
           lip->yySkip();  // Accept /
@@ -2175,7 +2229,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
 
         lip->body_utf8_append(lip->m_cpp_text_start);
 
-        lip->body_utf8_append_literal(thd, &yylval->lex_str, cs,
+        lip->body_utf8_append_literal(&yylval->lex_str, cs,
                                       lip->m_cpp_text_end);
 
         return (result_state);
@@ -2195,8 +2249,8 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
         }
 
         if (p != '$') { /* Not a dollar quote, could be an identifier */
-          push_deprecated_warn_no_replacement(
-              lip->m_thd, "$ as the first character of an unquoted identifier");
+          context->warn_deprecated_syntax(
+              "$ as the first character of an unquoted identifier", nullptr);
           state = MY_LEX_IDENT;
           break;
         } else {
@@ -2208,7 +2262,7 @@ static int lex_one_token(Lexer_yystype *yylval, THD *thd) {
             yylval->lex_str.length = text.length;
 
             lip->body_utf8_append(text.str);
-            lip->body_utf8_append_literal(thd, &yylval->lex_str, cs,
+            lip->body_utf8_append_literal(&yylval->lex_str, cs,
                                           text.str + text.length);
 
             return DOLLAR_QUOTED_STRING_SYM;  // $$ ... $$

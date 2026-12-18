@@ -279,6 +279,7 @@ SET(SERVER_TESTS
   opt_range
   opt_ref
   opt_trace
+  parser_golden
   persisted_variables
   print_utils
   protocol_classic

@@ -1,0 +1,10 @@
+# LALR conflicts in sql/sql_hints.yy, as reported by Bison.
+# Regenerate with: libmysqlparser-project/scripts/grammar_conflicts.py update
+#
+# Each entry is one conflict in one parser state:
+#   S/R, R/R  unresolved; Bison picks the first action, %expect
+#             counts these
+#   prec      resolved by %left/%right/%nonassoc/%prec
+# followed by the kernel items of the state ('in ...').
+#
+# shift/reduce: 0   reduce/reduce: 0   resolved by precedence: 0

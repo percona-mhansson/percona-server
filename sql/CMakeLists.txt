@@ -1414,6 +1414,20 @@ ELSE()
   MESSAGE(STATUS "BISON outputs ${BISON_mysql_parser_OUTPUTS}")
   MESSAGE(STATUS "BISON outputs ${BISON_hints_parser_OUTPUTS}")
 
+  # Fail if the set of LALR conflicts in the grammars changes, not just
+  # their number (which %expect already checks).
+  # See libmysqlparser-project/plan0.3.md.
+  IF(NOT CMAKE_VERSION VERSION_LESS 3.12)
+    FIND_PACKAGE(Python3 COMPONENTS Interpreter QUIET)
+  ENDIF()
+  IF(Python3_Interpreter_FOUND)
+    ADD_TEST(NAME grammar_conflicts
+      COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/libmysqlparser-project/scripts/grammar_conflicts.py
+        check --bison ${BISON_EXECUTABLE} --source-root ${CMAKE_SOURCE_DIR}
+      )
+  ENDIF()
+
   # Some targets, for easier debugging.
   # The new Xcode build system does not support multiple targets that
   # DEPEND on the same outputs.

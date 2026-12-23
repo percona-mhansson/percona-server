@@ -1366,6 +1366,14 @@ class Query_block : public Query_term {
   /// @return true if this query block has a LIMIT clause
   bool has_limit() const { return select_limit != nullptr; }
 
+  /// @returns true if the LIMIT was given as FETCH APPROXIMATE FIRST n ROWS
+  bool has_limit_approximate() const { return m_limit_approximate; }
+
+  /// Set whether the LIMIT was given as FETCH APPROXIMATE FIRST n ROWS
+  void set_limit_approximate(bool approximate) {
+    m_limit_approximate = approximate;
+  }
+
   /// @return true if query block references full-text functions
   bool has_ft_funcs() const { return ftfunc_list->elements > 0; }
 
@@ -2090,6 +2098,12 @@ class Query_block : public Query_term {
   Item *select_limit{nullptr};
   /// LIMIT ... OFFSET clause, NULL if no offset is given
   Item *offset_limit{nullptr};
+  /**
+    Whether the LIMIT was given as FETCH APPROXIMATE FIRST n ROWS ONLY.
+    Recorded so that the query can be printed back as written. A vector index
+    scan may be used with or without it.
+  */
+  bool m_limit_approximate{false};
   /// Whether we have LIMIT 1 and no OFFSET.
   bool m_limit_1{false};
   /**

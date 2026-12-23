@@ -2803,6 +2803,14 @@ void Query_block::print_limit(const THD *thd, String *str,
       return;
   }
   if (has_limit() && !m_internal_limit) {
+    // There is no FETCH syntax with an offset, so print an approximate limit
+    // with an offset as LIMIT.
+    if (has_limit_approximate() && offset_limit == nullptr) {
+      str->append(STRING_WITH_LEN(" fetch approximate first "));
+      select_limit->print(thd, str, query_type);
+      str->append(STRING_WITH_LEN(" rows only"));
+      return;
+    }
     str->append(STRING_WITH_LEN(" limit "));
     if (offset_limit) {
       offset_limit->print(thd, str, query_type);

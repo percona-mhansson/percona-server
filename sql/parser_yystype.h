@@ -201,6 +201,8 @@ struct Limit_options {
     true for "LIMIT offset,limit" and false for "LIMIT limit OFFSET offset"
   */
   bool is_offset_first;
+  /// true for FETCH APPROXIMATE FIRST n ROWS ONLY
+  bool m_approximate;
 };
 
 struct Query_options {

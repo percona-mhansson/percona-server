@@ -1903,7 +1903,10 @@ CHARSET_INFO *warn_on_deprecated_user_defined_collation(
 
 %type <limit_options> limit_options
 
-%type <limit_clause> limit_clause opt_limit_clause
+%type <limit_clause> limit_clause opt_limit_clause opt_simple_limit_clause
+        fetch_first_clause
+
+%type <is_not_empty> opt_fetch_approximate
 
 %type <ulonglong_number> query_spec_option
 
@@ -13253,6 +13256,16 @@ ordering_direction:
 opt_limit_clause:
           %empty { $$= nullptr; }
         | limit_clause
+        | fetch_first_clause
+        ;
+
+/*
+  Like opt_limit_clause, but without the SQL standard FETCH syntax. Used by
+  statements other than query expressions, such as SHOW WARNINGS and HANDLER.
+*/
+opt_simple_limit_clause:
+          %empty { $$= nullptr; }
+        | limit_clause
         ;
 
 limit_clause:
@@ -13268,19 +13281,83 @@ limit_options:
             $$.limit= $1;
             $$.opt_offset= nullptr;
             $$.is_offset_first= false;
+            $$.m_approximate= false;
           }
         | limit_option ',' limit_option
           {
             $$.limit= $3;
             $$.opt_offset= $1;
             $$.is_offset_first= true;
+            $$.m_approximate= false;
           }
         | limit_option OFFSET_SYM limit_option
           {
             $$.limit= $1;
             $$.opt_offset= $3;
             $$.is_offset_first= false;
+            $$.m_approximate= false;
           }
+        ;
+
+/*
+  FETCH [APPROXIMATE | EXACT] {FIRST | NEXT} n {ROW | ROWS} [ONLY]
+
+  Same as LIMIT n. The OFFSET n ROWS forms of the SQL standard are not
+  supported, because they would require OFFSET to be a reserved word.
+*/
+fetch_first_clause:
+          FETCH_SYM opt_fetch_approximate first_or_next limit_option
+          row_or_rows opt_only
+          {
+            Limit_options limit;
+            limit.limit= $4;
+            limit.opt_offset= nullptr;
+            limit.is_offset_first= false;
+            limit.m_approximate= $2;
+            $$= NEW_PTN PT_limit_clause(@$, limit);
+          }
+        ;
+
+/*
+  APPROXIMATE and EXACT are not keywords, so that they can still be used as
+  identifiers elsewhere. FETCH is reserved, so an unquoted identifier right
+  after it can only be one of these two words.
+
+  IDENT_sys, not IDENT: with a multibyte character set the lexer returns
+  even unquoted identifiers as IDENT_QUOTED. Quoted words are rejected, as
+  they would be if APPROXIMATE and EXACT were keywords.
+*/
+opt_fetch_approximate:
+          %empty { $$= false; }
+        | IDENT_sys
+          {
+            const char quote= @1.raw.start[0];
+            const bool is_quoted= quote == '`' || quote == '"';
+            if (!is_quoted && is_identifier($1, "APPROXIMATE"))
+              $$= true;
+            else if (!is_quoted && is_identifier($1, "EXACT"))
+              $$= false;
+            else
+            {
+              YYTHD->syntax_error_at(@1);
+              MYSQL_YYABORT;
+            }
+          }
+        ;
+
+first_or_next:
+          FIRST_SYM
+        | NEXT_SYM
+        ;
+
+row_or_rows:
+          ROW_SYM
+        | ROWS_SYM
+        ;
+
+opt_only:
+          %empty
+        | ONLY_SYM
         ;
 
 limit_option:
@@ -14430,14 +14507,14 @@ show_replicas_stmt:
         ;
 
 show_binlog_events_stmt:
-          SHOW BINLOG_SYM EVENTS_SYM opt_binlog_in binlog_from opt_limit_clause
+          SHOW BINLOG_SYM EVENTS_SYM opt_binlog_in binlog_from opt_simple_limit_clause
           {
             $$ = NEW_PTN PT_show_binlog_events(@$, $4, $6);
           }
         ;
 
 show_relaylog_events_stmt:
-          SHOW RELAYLOG_SYM EVENTS_SYM opt_binlog_in binlog_from opt_limit_clause
+          SHOW RELAYLOG_SYM EVENTS_SYM opt_binlog_in binlog_from opt_simple_limit_clause
           opt_channel
           {
             $$ = NEW_PTN PT_show_relaylog_events(@$, $4, $6, $7);
@@ -14483,14 +14560,14 @@ show_count_errors_stmt:
         ;
 
 show_warnings_stmt:
-          SHOW WARNINGS opt_limit_clause
+          SHOW WARNINGS opt_simple_limit_clause
           {
             $$ = NEW_PTN PT_show_warnings(@$, $3);
           }
         ;
 
 show_errors_stmt:
-          SHOW ERRORS opt_limit_clause
+          SHOW ERRORS opt_simple_limit_clause
           {
             $$ = NEW_PTN PT_show_errors(@$, $3);
           }
@@ -14508,7 +14585,7 @@ show_profiles_stmt:
         ;
 
 show_profile_stmt:
-          SHOW PROFILE_SYM opt_profile_defs opt_for_query opt_limit_clause
+          SHOW PROFILE_SYM opt_profile_defs opt_for_query opt_simple_limit_clause
           {
             $$ = NEW_PTN PT_show_profile(@$, $3, $4, $5);
           }
@@ -17337,7 +17414,7 @@ handler_stmt:
           READ_SYM              /* #3 */
           handler_scan_function /* #4 */
           opt_where_clause      /* #5 */
-          opt_limit_clause      /* #6 */
+          opt_simple_limit_clause /* #6 */
           {
             $$= NEW_PTN PT_handler_table_scan(to_lex_cstring($2), $4, $5, $6);
           }
@@ -17347,7 +17424,7 @@ handler_stmt:
           ident                 /* #4 */
           handler_rkey_function /* #5 */
           opt_where_clause      /* #6 */
-          opt_limit_clause      /* #7 */
+          opt_simple_limit_clause /* #7 */
           {
             $$= NEW_PTN PT_handler_index_scan(to_lex_cstring($2),
                                               to_lex_cstring($4), $5, $6, $7);
@@ -17359,7 +17436,7 @@ handler_stmt:
           handler_rkey_mode     /* #5 */
           '(' values ')'        /* #6,#7,#8 */
           opt_where_clause      /* #9 */
-          opt_limit_clause      /* #10 */
+          opt_simple_limit_clause /* #10 */
           {
             $$= NEW_PTN PT_handler_index_range_scan(to_lex_cstring($2),
                                                     to_lex_cstring($4),

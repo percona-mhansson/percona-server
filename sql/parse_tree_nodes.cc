@@ -4495,6 +4495,7 @@ bool PT_limit_clause::do_contextualize(Parse_context *pc) {
 
   pc->select->select_limit = limit_options.limit;
   pc->select->offset_limit = limit_options.opt_offset;
+  pc->select->set_limit_approximate(limit_options.m_approximate);
 
   pc->thd->lex->set_stmt_unsafe(LEX::BINLOG_STMT_UNSAFE_LIMIT);
   return false;

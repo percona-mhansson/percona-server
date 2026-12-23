@@ -1148,12 +1148,15 @@ bool Query_block::absorb_limit_of(Query_block *parent) {
   if (select_limit == nullptr) {
     select_limit = parent->select_limit;
     offset_limit = parent->offset_limit;
+    m_limit_approximate = parent->m_limit_approximate;
   } else if (parent->select_limit == nullptr) {
     ;                                       // parent is an empty level, drop it
   } else if (select_limit->const_item() &&  // ensure we can evaluate
              parent->select_limit->const_item()) {
-    if (parent->select_limit->val_int() < select_limit->val_int())
+    if (parent->select_limit->val_int() < select_limit->val_int()) {
       select_limit = parent->select_limit;  // the smaller wins
+      m_limit_approximate = parent->m_limit_approximate;
+    }
 
     if (offset_limit == nullptr) {
       offset_limit = parent->offset_limit;

@@ -435,6 +435,8 @@ class PT_limit_clause : public Parse_tree_node {
   void add_json_info(Json_object *obj) override {
     obj->add_alias("is_offset_first",
                    create_dom_ptr<Json_boolean>(limit_options.is_offset_first));
+    obj->add_alias("approximate",
+                   create_dom_ptr<Json_boolean>(limit_options.m_approximate));
   }
 
  public:

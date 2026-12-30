@@ -28,10 +28,10 @@
 3. Use the `bison -Wcounterexamples` conflict count as a CI gate, so the grammar's conflict state cannot change silently.
 
 ### Phase 1: Build a standalone lexer (about 1–2 months)
-1. Add a `Lexer_context` interface to replace `THD*` in `Lex_input_stream`. It supplies `sql_mode` bits, the charset, the server version, the digest sink, warning and error callbacks, and a memory allocator.
-2. Move the keyword tables (`lex.h`, `sql_lex_hash`, `lex_token`) and the code generators into a new `parser/` directory. Remove the generators' dependency on `sql_yacc.h` by generating token IDs from a single keyword source file.
+1. Add a `LexerContext` interface to replace `THD*` in `Lex_input_stream`. It goes into a new `parser/` top-level directory ([parser/lexer_context.h](parser/lexer_context.h)); the server's implementation, `ServerLexerContext`, stays in `sql/`. It supplies `sql_mode` bits, the charset, the server version, the digest sink, warning and error callbacks, and a memory allocator.
+2. Move the keyword tables (`lex.h`, `sql_lex_hash`, `lex_token`) and the code generators into `parser/`. Remove the generators' dependency on `sql_yacc.h` by generating token IDs from a single keyword source file.
 3. Move digest computation ([sql_digest.cc](sql/sql_digest.cc)) behind a sink interface so the library can produce digests without Performance Schema.
-4. **Milestone:** Router drops `sql_lexer_thd.*` and its copied lexer, and links `mysqlparser_lexer` instead. This proves the boundary with a real second consumer.
+4. Split the lexer out of [sql_lex.h](sql/sql_lex.h) and [sql_lex.cc](sql/sql_lex.cc), where it is mixed with `LEX`, and move it into `parser/` as the `mysqlparser_lexer` CMake target. This covers `Lex_input_stream`, `lex_one_token()` and its helpers. `my_sql_parser_lex()`, the entry point Bison calls, stays in `sql/`, because it checks the session's kill state and diagnostics area. The digest calls go through the sink from step 3.
 
 ### Phase 2: Make every grammar action build only `PT_*` nodes (the bulk of the work; 6–12 months, can be done step by step)
 1. Work through the Phase 0 inventory one statement family at a time, roughly in this order: DML, then DDL, admin and SET, then replication, then SP and triggers. For each action:
@@ -44,7 +44,7 @@
 4. Each PR changes one family of rules, must keep the golden corpus identical, and has to pass the full MTR suite. This makes the work reviewable and safe to merge onto 8.4, 9.x and upstream merges.
 
 ### Phase 3: Move the code and set the dependency rule (about 1 month)
-1. Create a `parser/` top-level directory with the CMake targets `mysqlparser_lexer` and `mysqlparser`. It contains `sql_yacc.yy`, `sql_hints.yy`, the lexer, the `PT_*` declarations (data only) and the digest code.
+1. Add the CMake target `mysqlparser` to `parser/`, next to `mysqlparser_lexer` from Phase 1. It contains `sql_yacc.yy`, `sql_hints.yy`, the `PT_*` declarations (data only) and the digest code.
 2. Split each `parse_tree_*.h` into two parts:
    - node definitions, which go into the library
    - `do_contextualize`/`make_cmd` implementations, which stay in `sql/` as free functions or a visitor
@@ -72,4 +72,10 @@
 
 ## Suggested first deliverables
 1. The Phase 0 action-inventory script and the golden corpus harness. These are cheap, low-risk and show the real size of Phase 2.
-2. The `Lexer_context` refactor plus Router switching to the shared lexer. This gives value on its own and proves the approach.
+2. The `LexerContext` refactor and the `mysqlparser_lexer` target. This gives value on its own and tries the approach on the smallest part of the parser.
+
+## Future work
+
+This is a downstream fork, so changes to components the fork doesn't otherwise modify are left out of the phases above. Each one adds merge conflicts on every upstream release. They are better proposed upstream once the library exists.
+
+- **Router:** drop `sql_lexer_thd.*` and the copied lexer in [router/src/routing/src/](router/src/routing/src/), and link `mysqlparser_lexer` instead (after Phase 1). This would prove the lexer boundary with a real second consumer.

@@ -38,8 +38,8 @@
 #include <unicode/unistr.h>
 #include <unicode/utypes.h>
 
-#include "lex.h"  // symbols[]
-#include "sql/lex_symbol.h"
+#include "parser/lex.h"  // symbols[]
+#include "parser/lex_symbol.h"
 #include "template_utils.h"
 #include "welcome_copyright_notice.h"  // ORACLE_WELCOME_COPYRIGHT_NOTICE
 
@@ -178,7 +178,7 @@ int main(int argc, const char *argv[]) {
   out << "#define GEN_KEYWORD_LIST_H__INCLUDED\n\n";
   out << "/*\n";
   out << "  This file is generated, do not edit.\n";
-  out << "  See file sql/gen_keyword_list.cc.\n";
+  out << "  See file parser/gen_keyword_list.cc.\n";
   out << "*/\n\n";
 
   out << "typedef struct { const char *word; int reserved; } keyword_t;\n\n";

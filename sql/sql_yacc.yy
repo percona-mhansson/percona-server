@@ -109,8 +109,8 @@ Note: YYTHD is passed as an argument to yyparse(), and subsequently to yylex().
 #include "sql-common/json_syntax_check.h"           // is_valid_json_syntax
 #include "sql/key_spec.h"
 #include "sql/keycaches.h"
-#include "sql/lex_symbol.h"
-#include "sql/lex_token.h"
+#include "parser/lex_symbol.h"
+#include "parser/lex_token.h"
 #include "sql/lexer_yystype.h"
 #include "sql/mdl.h"
 #include "sql/mem_root_array.h"

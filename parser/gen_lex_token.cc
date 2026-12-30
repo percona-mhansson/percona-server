@@ -26,8 +26,8 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "sql/lex.h"
-#include "sql/lex_symbol.h"
+#include "parser/lex.h"
+#include "parser/lex_symbol.h"
 #include "sql/sql_hints.yy.h"
 #include "sql/sql_yacc.h"
 #include "welcome_copyright_notice.h" /* ORACLE_WELCOME_COPYRIGHT_NOTICE */
@@ -35,7 +35,7 @@
 /*
   MAINTAINER:
 
-  Tokens printed in sql/lex_token.h do come from several sources:
+  Tokens printed in parser/lex_token.h do come from several sources:
   - tokens from sql_yacc.yy
   - tokens from sql_hints.yy
   - fake tokens for digests.
@@ -159,7 +159,7 @@ struct range {
     if (tok > end) {
       fprintf(stderr,
               "%s:%d: Token reserve for %s exhausted: %d (should be <= %d).\n"
-              "Please see MAINTAINER instructions in sql/gen_lex_token.cc\n",
+              "Please see MAINTAINER instructions in parser/gen_lex_token.cc\n",
               __FILE__, line, title, tok, end);
       exit(1);
     }
@@ -324,7 +324,7 @@ static void compute_tokens() {
   range_for_sql_yacc1.set_token(IDENT_QUOTED, "(id_quoted)", __LINE__);
 
   /*
-    See symbols[] in sql/lex.h
+    See symbols[] in parser/lex.h
   */
   for (const SYMBOL &sym : symbols) {
     if ((sym.group & SG_MAIN_PARSER) != 0) {
@@ -524,7 +524,7 @@ int main(int, char **) {
 
   printf("/*\n");
   printf("  This file is generated, do not edit.\n");
-  printf("  See file sql/gen_lex_token.cc.\n");
+  printf("  See file parser/gen_lex_token.cc.\n");
   printf("*/\n");
   printf("struct lex_token_string\n");
   printf("{\n");

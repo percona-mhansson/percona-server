@@ -32,8 +32,8 @@
 #include "my_compiler.h"
 
 #include "mysqld_error.h"
+#include "parser/lex_token.h"
 #include "sql/derror.h"
-#include "sql/lex_token.h"
 #include "sql/sql_class.h"
 #include "sql/sql_error.h"
 #include "sql/sql_yacc.h"

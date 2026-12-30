@@ -50,66 +50,24 @@ SET(GEN_SOURCES
   ${CMAKE_CURRENT_BINARY_DIR}/sql_yacc.cc
   ${CMAKE_CURRENT_BINARY_DIR}/sql_hints.yy.h
   ${CMAKE_CURRENT_BINARY_DIR}/sql_hints.yy.cc
-  ${CMAKE_CURRENT_BINARY_DIR}/lex_hash.h
 )
+# Generated in parser/, see parser/CMakeLists.txt.
 SET(GEN_DIGEST_SOURCES
-  ${CMAKE_CURRENT_BINARY_DIR}/lex_token.h
-)
-SET(GEN_KEYWORD_LIST_SOURCES
-  ${CMAKE_CURRENT_BINARY_DIR}/keyword_list.h
+  ${CMAKE_BINARY_DIR}/parser/lex_token.h
 )
 
 SET_SOURCE_FILES_PROPERTIES(
   ${GEN_SOURCES}
   ${GEN_DIGEST_SOURCES}
-  ${GEN_KEYWORD_LIST_SOURCES}
   ${CONF_SOURCES}
   PROPERTIES GENERATED 1)
-
-# Gen_lex_token
-# Make sure sql_yacc.h is generated before compiling gen_lex_token
-MYSQL_ADD_EXECUTABLE(gen_lex_token
-  gen_lex_token.cc
-  DEPENDENCIES GenServerSource
-  SKIP_INSTALL
-  )
 
 MY_CHECK_CXX_COMPILER_WARNING("-Wmissing-profile" HAS_MISSING_PROFILE)
 IF(HAS_MISSING_PROFILE)
   ADD_COMPILE_FLAGS(
     binlog_reader.cc  # In case we did not profile replication.
-    gen_lex_token.cc  # This is a compile-time tool.
     COMPILE_FLAGS ${HAS_MISSING_PROFILE})
 ENDIF()
-
-ADD_CUSTOM_COMMAND(
-  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/lex_token.h
-  COMMAND gen_lex_token > lex_token.h
-  DEPENDS gen_lex_token
-)
-
-# gen_keyword_list
-# Make sure sql_yacc.h is generated before compiling gen_keyword_list
-MYSQL_ADD_EXECUTABLE(gen_keyword_list
-  gen_keyword_list.cc
-  DEPENDENCIES GenServerSource
-  LINK_LIBRARIES ext::icu
-  SKIP_INSTALL
-  )
-
-IF(WITH_LTO OR CMAKE_COMPILER_FLAG_WITH_LTO)
-  TARGET_COMPILE_OPTIONS(gen_keyword_list PRIVATE "-fno-lto")
-ENDIF()
-
-IF(HAS_MISSING_PROFILE)
-  ADD_COMPILE_FLAGS(gen_keyword_list.cc COMPILE_FLAGS ${HAS_MISSING_PROFILE})
-ENDIF()
-
-ADD_CUSTOM_COMMAND(
-  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/keyword_list.h
-  COMMAND gen_keyword_list ${CMAKE_CURRENT_SOURCE_DIR}/sql_yacc.yy > ${CMAKE_CURRENT_BINARY_DIR}/keyword_list.h
-  DEPENDS gen_keyword_list
-)
 
 IF(WITH_LOG_DIAGNOSTIC)
   ADD_DEFINITIONS(-DHAVE_LOG_DIAGNOSTIC)
@@ -588,7 +546,7 @@ SET(SQL_SHARED_SOURCES
   sql_import.cc
   sql_insert.cc
   sql_lex.cc
-  sql_lex_hash.cc
+  ${CMAKE_SOURCE_DIR}/parser/sql_lex_hash.cc
   sql_lex_hints.cc
   sql_list.cc
   sql_load.cc
@@ -810,8 +768,6 @@ ENDIF()
 
 SET(SQL_SOURCE
   ${GEN_SOURCES}
-  ${GEN_DIGEST_SOURCES}
-  ${GEN_KEYWORD_LIST_SOURCES}
   ${CONF_SOURCES}
   ${SQL_SHARED_SOURCES}
   ${SQL_HEADERS}
@@ -1445,21 +1401,11 @@ SET_SOURCE_FILES_PROPERTIES(
   PROPERTIES OBJECT_DEPENDS ${GEN_DIGEST_SOURCES}
 )
 
-# Gen_lex_hash
-MYSQL_ADD_EXECUTABLE(gen_lex_hash gen_lex_hash.cc SKIP_INSTALL)
-
 IF(HAS_MISSING_PROFILE)
   ADD_COMPILE_FLAGS(
-    gen_lex_hash.cc
     binlog/log_sanitizer.cc
     COMPILE_FLAGS ${HAS_MISSING_PROFILE})
 ENDIF()
-
-ADD_CUSTOM_COMMAND(
-  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/lex_hash.h
-  COMMAND gen_lex_hash > lex_hash.h
-  DEPENDS gen_lex_hash
-)
 
 MYSQL_ADD_EXECUTABLE(mysql_tzinfo_to_sql
   time_zone_common.cc
@@ -1474,16 +1420,10 @@ MY_ADD_CUSTOM_TARGET(
   GenServerSource
   DEPENDS ${GEN_SOURCES}
 )
-
-MY_ADD_CUSTOM_TARGET(
-  GenDigestServerSource
-  DEPENDS ${GEN_DIGEST_SOURCES}
-)
-
-MY_ADD_CUSTOM_TARGET(
-  GenKeywordList
-  DEPENDS ${GEN_KEYWORD_LIST_SOURCES}
-)
+# The keyword hash tables (parser/lex_hash.h) used to be part of
+# GenServerSource. Targets that depend on GenServerSource, such as Router's
+# lexer, still get them.
+ADD_DEPENDENCIES(GenServerSource GenLexHash)
 
 ADD_DEPENDENCIES(clang_tidy_prerequisites
   GenBootstrapPriv

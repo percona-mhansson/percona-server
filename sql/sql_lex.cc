@@ -44,12 +44,13 @@
 #include "mysql/strings/m_ctype.h"
 #include "mysql_version.h"  // MYSQL_VERSION_ID
 #include "mysqld_error.h"
+#include "parser/lex_symbol.h"
+#include "parser/sql_lex_hash.h"
 #include "prealloced_array.h"  // Prealloced_array
 #include "sql/current_thd.h"
 #include "sql/derror.h"
 #include "sql/item_func.h"
 #include "sql/item_subselect.h"
-#include "sql/lex_symbol.h"
 #include "sql/lexer_yystype.h"
 #include "sql/mysqld.h"  // table_alias_charset
 #include "sql/nested_join.h"
@@ -68,7 +69,6 @@
 #include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_insert.h"  // Sql_cmd_insert_base
-#include "sql/sql_lex_hash.h"
 #include "sql/sql_lex_hints.h"
 #include "sql/sql_optimizer.h"  // JOIN
 #include "sql/sql_parse.h"      // add_to_list

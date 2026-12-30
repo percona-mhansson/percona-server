@@ -77,7 +77,7 @@
 #include "my_sys.h"
 #include "mysql/components/service.h"
 #include "mysql/strings/m_ctype.h"
-#include "sql/lex_token.h"
+#include "parser/lex_token.h"
 #include "sql/mysqld.h"
 #include "sql/mysqld_cs.h"
 #include "sql/parse_location.h"
@@ -91,7 +91,7 @@
 #include "sql/sql_yacc.h"
 #include "sql/system_variables.h"
 // After sql_lex.h, which includes parse_location.h before sql_yacc.h.
-#include "sql/lex.h"
+#include "parser/lex.h"
 #include "unittest/gunit/test_utils.h"
 
 extern lex_token_string lex_token_array[];

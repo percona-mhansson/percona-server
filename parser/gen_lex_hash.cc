@@ -93,8 +93,8 @@ So, we can read full search-structure as 32-bit word
 #include <utility>
 
 #include "my_inttypes.h"
-#include "sql/lex.h"
-#include "sql/lex_symbol.h"
+#include "parser/lex.h"
+#include "parser/lex_symbol.h"
 #include "template_utils.h"
 #include "welcome_copyright_notice.h" /* ORACLE_WELCOME_COPYRIGHT_NOTICE */
 

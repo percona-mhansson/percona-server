@@ -22,16 +22,16 @@
    along with this program; if not, write to the Free Software
    Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA */
 
-#include "sql/sql_lex_hash.h"
+#include "parser/sql_lex_hash.h"
 
 #include <sys/types.h>
 
 #include "my_byteorder.h"
 #include "my_dbug.h"
 #include "my_inttypes.h"
-#include "sql/lex.h"
-#include "sql/lex_hash.h"
-#include "sql/lex_symbol.h"
+#include "parser/lex.h"
+#include "parser/lex_hash.h"
+#include "parser/lex_symbol.h"
 #include "template_utils.h"
 
 const Lex_hash Lex_hash::sql_keywords(sql_keywords_map, sql_keywords_max_len);

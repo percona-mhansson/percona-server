@@ -29,7 +29,7 @@
 
 ### Phase 1: Build a standalone lexer (about 1–2 months)
 1. Add a `LexerContext` interface to replace `THD*` in `Lex_input_stream`. It goes into a new `parser/` top-level directory ([parser/lexer_context.h](parser/lexer_context.h)); the server's implementation, `ServerLexerContext`, stays in `sql/`. It supplies `sql_mode` bits, the charset, the server version, the digest sink, warning and error callbacks, and a memory allocator.
-2. Move the keyword tables (`lex.h`, `sql_lex_hash`, `lex_token`) and the code generators into `parser/`. Remove the generators' dependency on `sql_yacc.h` by generating token IDs from a single keyword source file.
+2. Move the keyword tables (`lex.h`, `sql_lex_hash`, `lex_token`) and the code generators into `parser/`. The token numbers stay in the grammar's `%token` declarations: they are already explicit and frozen, so the generators keep taking them from Bison's `sql_yacc.h`.
 3. Move digest computation ([sql_digest.cc](sql/sql_digest.cc)) behind a sink interface so the library can produce digests without Performance Schema.
 4. Split the lexer out of [sql_lex.h](sql/sql_lex.h) and [sql_lex.cc](sql/sql_lex.cc), where it is mixed with `LEX`, and move it into `parser/` as the `mysqlparser_lexer` CMake target. This covers `Lex_input_stream`, `lex_one_token()` and its helpers. `my_sql_parser_lex()`, the entry point Bison calls, stays in `sql/`, because it checks the session's kill state and diagnostics area. The digest calls go through the sink from step 3.
 
@@ -79,3 +79,4 @@
 This is a downstream fork, so changes to components the fork doesn't otherwise modify are left out of the phases above. Each one adds merge conflicts on every upstream release. They are better proposed upstream once the library exists.
 
 - **Router:** drop `sql_lexer_thd.*` and the copied lexer in [router/src/routing/src/](router/src/routing/src/), and link `mysqlparser_lexer` instead (after Phase 1). This would prove the lexer boundary with a real second consumer.
+  It would also remove the forwarding files that Phase 1.2 left at the old paths for Router: [sql/lex.h](sql/lex.h), [sql/sql_lex_hash.h](sql/sql_lex_hash.h) and [sql/sql_lex_hash.cc](sql/sql_lex_hash.cc).

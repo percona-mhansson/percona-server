@@ -43,7 +43,7 @@
 #include "template_utils.h"
 
 #define LEX_TOKEN_WITH_DEFINITION
-#include "sql/lex_token.h"
+#include "parser/lex_token.h"
 
 #define SIZE_OF_A_TOKEN 2
 
@@ -539,7 +539,7 @@ sql_digest_state *digest_add_token(sql_digest_state *state, uint token,
 
             To achieve this, every token that is followed by an <expr>
             expression in the SQL grammar is flagged. See sql/sql_yacc.yy See
-            sql/gen_lex_token.cc
+            parser/gen_lex_token.cc
 
             For example,
             "(-1)" is parsed as "(", "-", NUM, ")", and

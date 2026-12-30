@@ -25,7 +25,7 @@
 #define LEXER_YYSTYPE_INCLUDED
 
 #include "lex_string.h"
-#include "sql/lex_symbol.h"
+#include "parser/lex_symbol.h"
 
 class PT_hint_list;
 struct CHARSET_INFO;

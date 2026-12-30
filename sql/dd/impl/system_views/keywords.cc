@@ -26,7 +26,7 @@
 #include <algorithm>
 #include <string>
 
-#include "sql/keyword_list.h"
+#include "parser/keyword_list.h"
 #include "sql/stateless_allocator.h"
 
 namespace dd::system_views {

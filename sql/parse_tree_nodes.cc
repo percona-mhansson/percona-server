@@ -43,6 +43,7 @@
 #include "mysql/udf_registration_types.h"
 #include "mysql_com.h"
 #include "mysqld_error.h"
+#include "parser/lex.h"
 #include "scope_guard.h"
 #include "sql/auth/auth_acls.h"
 #include "sql/auth/sql_security_ctx.h"
@@ -59,7 +60,6 @@
 #include "sql/item_func.h"
 #include "sql/item_timefunc.h"
 #include "sql/key_spec.h"
-#include "sql/lex.h"
 #include "sql/mdl.h"
 #include "sql/mysqld.h"  // global_system_variables
 #include "sql/olap.h"

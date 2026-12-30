@@ -34,7 +34,7 @@
 #include "my_base.h"
 #include "my_inttypes.h"
 #include "mysql_com.h"
-#include "sql/sql_digest.h"
+#include "parser/sql_digest.h"
 #include "sql_string.h"
 #include "storage/perfschema/pfs_column_types.h"
 #include "storage/perfschema/pfs_engine_table.h"

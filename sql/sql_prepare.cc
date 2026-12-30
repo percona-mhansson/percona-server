@@ -132,6 +132,8 @@ When one supplies long data for a placeholder:
 #include "mysql_time.h"
 #include "mysqld_error.h"
 #include "nulls.h"
+#include "parser/sql_digest.h"
+#include "parser/sql_digest_stream.h"
 #include "scope_guard.h"
 #include "sp_head.h"
 #include "sql-common/my_decimal.h"
@@ -172,8 +174,6 @@ When one supplies long data for a placeholder:
 #include "sql/sql_const.h"
 #include "sql/sql_cursor.h"  // Server_side_cursor
 #include "sql/sql_db.h"      // mysql_change_db
-#include "sql/sql_digest.h"
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_handler.h"  // mysql_ha_rm_tables
 #include "sql/sql_insert.h"   // Query_result_create

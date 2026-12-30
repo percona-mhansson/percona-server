@@ -18,8 +18,8 @@
 
 #include "mysql_version.h"
 #include "mysqld_error.h"
+#include "parser/lexer_yystype.h"
 #include "sql/derror.h"
-#include "sql/lexer_yystype.h"
 #include "sql/sql_class.h"
 #include "sql/sql_error.h"
 #include "sql/sql_lex.h"

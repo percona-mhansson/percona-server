@@ -35,11 +35,11 @@
 #include "my_inttypes.h"
 #include "mysql/strings/m_ctype.h"
 #include "parser/lex_symbol.h"
+#include "parser/lexer_yystype.h"
+#include "parser/sql_digest_stream.h"
 #include "parser/sql_lex_hash.h"
-#include "sql/lexer_yystype.h"
 #include "sql/parser_yystype.h"
 #include "sql/sql_class.h"
-#include "sql/sql_digest_stream.h"
 #include "strings/sql_chars.h"
 
 #include "sql/sql_hints.yy.h"

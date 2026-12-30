@@ -38,6 +38,7 @@
 #include "my_inttypes.h"
 #include "mysql/components/services/bits/psi_statement_bits.h"
 #include "mysql_com.h"
+#include "parser/sql_digest_stream.h"
 #include "sql/debug_sync.h"
 #include "sql/field.h"
 #include "sql/handler.h"
@@ -47,7 +48,6 @@
 #include "sql/query_options.h"
 #include "sql/query_result.h"
 #include "sql/sql_cmd_dml.h"  // Sql_cmd_dml
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_list.h"
 #include "sql/sql_parse.h"      // mysql_execute_command

@@ -87,6 +87,8 @@
 #include "mysqld_error.h"
 #include "mysys_err.h"
 #include "nulls.h"
+#include "parser/sql_digest.h"
+#include "parser/sql_digest_stream.h"  // sql_digest_state
 #include "sha2.h"
 #include "sql-common/json_hash.h"
 #include "sql-common/my_decimal.h"
@@ -118,8 +120,6 @@
 #include "sql/sql_base.h"
 #include "sql/sql_class.h"  // THD
 #include "sql/sql_const.h"
-#include "sql/sql_digest.h"         // get_max_digest_length
-#include "sql/sql_digest_stream.h"  // sql_digest_state
 #include "sql/sql_error.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_locale.h"  // my_locale_by_name

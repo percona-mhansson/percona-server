@@ -34,6 +34,8 @@
 #include "mysql/mysql_lex_string.h"
 #include "mysql/psi/mysql_thread.h"
 #include "mysql/service_parser.h"
+#include "parser/sql_digest.h"
+#include "parser/sql_digest_stream.h"
 #include "sql/auth/sql_security_ctx.h"
 #include "sql/current_thd.h"
 #include "sql/enum_query_type.h"
@@ -47,8 +49,6 @@
 #include "sql/sql_base.h"  // close_thread_tables
 #include "sql/sql_class.h"
 #include "sql/sql_const.h"
-#include "sql/sql_digest.h"
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_list.h"

@@ -533,7 +533,7 @@ SET(SQL_SHARED_SOURCES
   sql_db.cc
   sql_delete.cc
   sql_derived.cc
-  sql_digest.cc
+  ${CMAKE_SOURCE_DIR}/parser/sql_digest.cc
   sql_do.cc
   sql_error.cc
   sql_exception_handler.cc
@@ -1397,7 +1397,7 @@ ENDIF()
 
 SET_SOURCE_FILES_PROPERTIES(
   ${CMAKE_CURRENT_BINARY_DIR}/sql_yacc.cc
-  ${CMAKE_CURRENT_SOURCE_DIR}/sql_digest.cc
+  ${CMAKE_SOURCE_DIR}/parser/sql_digest.cc
   PROPERTIES OBJECT_DEPENDS ${GEN_DIGEST_SOURCES}
 )
 

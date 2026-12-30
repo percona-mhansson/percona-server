@@ -51,12 +51,12 @@
 #include "sql/event_parse_data.h"
 #include "sql/events.h"
 // append_identifier_*
+#include "parser/sql_digest_stream.h"
 #include "sql/log.h"
 #include "sql/psi_memory_key.h"
 #include "sql/sp_head.h"
 #include "sql/sql_class.h"
 #include "sql/sql_const.h"
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_list.h"

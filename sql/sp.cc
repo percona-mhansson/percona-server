@@ -50,6 +50,7 @@
 #include "mysql/strings/m_ctype.h"
 #include "mysql_com.h"
 #include "mysqld_error.h"
+#include "parser/sql_digest_stream.h"
 #include "sql/auth/auth_acls.h"
 #include "sql/auth/auth_common.h"  // check_some_routine_access
 #include "sql/auth/sql_security_ctx.h"
@@ -84,7 +85,6 @@
 #include "sql/sql_class.h"
 #include "sql/sql_const.h"
 #include "sql/sql_db.h"  // get_default_db_collation
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_lex.h"  // enum_sp_type
 #include "sql/sql_list.h"

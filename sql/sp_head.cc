@@ -56,6 +56,7 @@
 #include "mysql/strings/m_ctype.h"
 #include "mysql_com.h"
 #include "nulls.h"
+#include "parser/sql_digest_stream.h"
 #include "prealloced_array.h"
 #include "sql/auth/auth_acls.h"
 #include "sql/auth/auth_common.h"  // *_ACL
@@ -86,7 +87,6 @@
 #include "sql/sql_class.h"
 #include "sql/sql_const.h"
 #include "sql/sql_db.h"  // mysql_opt_change_db, mysql_change_db
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_parse.h"  // cleanup_items
 #include "sql/sql_profile.h"

@@ -35,16 +35,16 @@
 #include "mysql/psi/mysql_sp.h"
 #include "mysql/strings/m_ctype.h"
 #include "mysqld_error.h"
-#include "mysys_err.h"          // EE_OUTOFMEMORY
-#include "nulls.h"              // NullS
+#include "mysys_err.h"  // EE_OUTOFMEMORY
+#include "nulls.h"      // NullS
+#include "parser/sql_digest_stream.h"
 #include "sql/derror.h"         // ER_THD
 #include "sql/error_handler.h"  // Internal_error_handler
 #include "sql/sp.h"             // sp_add_used_routine
 #include "sql/sp_head.h"        // sp_name
 #include "sql/sql_class.h"      // THD
 #include "sql/sql_db.h"         // get_default_db_collation
-#include "sql/sql_digest_stream.h"
-#include "sql/sql_error.h"  // Sql_condition
+#include "sql/sql_error.h"      // Sql_condition
 #include "sql/sql_lex.h"
 #include "sql/sql_parse.h"  // parse_sql
 #include "sql/sql_show.h"   // append_identifier_*

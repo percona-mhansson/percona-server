@@ -95,6 +95,7 @@
 #include "mysql/strings/m_ctype.h"
 #include "pfs_error_provider.h"
 /* Make sure exported prototypes match the implementation. */
+#include "parser/sql_digest.h"
 #include "pfs_file_provider.h"
 #include "pfs_idle_provider.h"
 #include "pfs_memory_provider.h"
@@ -111,7 +112,6 @@
 #include "sql/mdl.h" /* mdl_key_init */
 #include "sql/sp_head.h"
 #include "sql/sql_const.h"
-#include "sql/sql_digest.h"
 #include "sql/sql_error.h"
 #include "storage/perfschema/mysql_server_telemetry_logs_client_service_imp.h"
 #include "storage/perfschema/mysql_server_telemetry_logs_service_imp.h"

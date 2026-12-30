@@ -25,7 +25,7 @@
   This code needs extra visibility in the lexer structures
 */
 
-#include "sql/sql_digest.h"
+#include "parser/sql_digest.h"
 
 #include <cassert>
 #include "lex_string.h"
@@ -35,11 +35,11 @@
 #include "my_sys.h"
 #include "mysql/strings/m_ctype.h"
 #include "mysql_com.h"
-#include "sha2.h"                   // SHA256
-#include "sql/lexer_yystype.h"      // Lexer_yystype
-#include "sql/sql_digest_stream.h"  // sql_digest_state
-#include "sql/sql_yacc.h"           // Generated code.
-#include "sql_string.h"             // String
+#include "parser/lexer_yystype.h"      // Lexer_yystype
+#include "parser/sql_digest_stream.h"  // sql_digest_state
+#include "sha2.h"                      // SHA256
+#include "sql/sql_yacc.h"              // Generated code.
+#include "sql_string.h"                // String
 #include "template_utils.h"
 
 #define LEX_TOKEN_WITH_DEFINITION
@@ -49,9 +49,6 @@
 
 /* int stored using 4 bytes */
 #define SIZE_OF_BY_NUMERIC_COLUMN_VALUE 4
-
-ulong max_digest_length = 0;
-ulong get_max_digest_length() { return max_digest_length; }
 
 /**
   Read a single token from token array.
@@ -298,7 +295,7 @@ void compute_digest_text(const sql_digest_storage *digest_storage,
     current_byte = read_token(digest_storage, current_byte, &tok);
 
     if (tok <= 0 || tok >= array_elements(lex_token_array) ||
-        current_byte > max_digest_length) {
+        current_byte > MAX_DIGEST_STORAGE_SIZE) {
       return;
     }
 
@@ -317,7 +314,7 @@ void compute_digest_text(const sql_digest_storage *digest_storage,
         /* Get the next identifier from the storage buffer. */
         current_byte =
             read_identifier(digest_storage, current_byte, &id_ptr, &id_len);
-        if (current_byte > max_digest_length) {
+        if (current_byte > MAX_DIGEST_STORAGE_SIZE) {
           /* Truncation */
           return;
         }
@@ -371,7 +368,7 @@ void compute_digest_text(const sql_digest_storage *digest_storage,
         /* Get the next value from the storage buffer. */
         current_byte =
             read_by_numeric_column_value(digest_storage, current_byte, &value);
-        if (current_byte > max_digest_length) {
+        if (current_byte > MAX_DIGEST_STORAGE_SIZE) {
           /* Truncation */
           return;
         }

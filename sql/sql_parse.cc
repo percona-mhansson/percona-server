@@ -78,6 +78,8 @@
 #include "mysqld_error.h"
 #include "mysys_err.h"  // EE_CAPACITY_EXCEEDED
 #include "nulls.h"
+#include "parser/sql_digest.h"
+#include "parser/sql_digest_stream.h"
 #include "pfs_thread_provider.h"
 #include "prealloced_array.h"
 #include "scope_guard.h"
@@ -158,8 +160,6 @@
 #include "sql/sql_connect.h"  // decrease_user_connections
 #include "sql/sql_const.h"
 #include "sql/sql_db.h"  // mysql_change_db
-#include "sql/sql_digest.h"
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_handler.h"  // mysql_ha_rm_tables
 #include "sql/sql_help.h"     // mysqld_help

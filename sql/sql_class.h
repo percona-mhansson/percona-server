@@ -91,6 +91,7 @@
 #include "mysql/thread_type.h"
 #include "mysql_com_server.h"  // NET_SERVER
 #include "mysqld_error.h"
+#include "parser/sql_digest_stream.h"  // sql_digest_state
 #include "pfs_thread_provider.h"
 #include "prealloced_array.h"
 #include "scope_guard.h"                // Scope_guard
@@ -113,7 +114,6 @@
 #include "sql/sql_audit.h"
 #include "sql/sql_connect.h"
 #include "sql/sql_const.h"
-#include "sql/sql_digest_stream.h"  // sql_digest_state
 #include "sql/sql_error.h"
 #include "sql/sql_list.h"
 #include "sql/sql_plugin_ref.h"

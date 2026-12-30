@@ -28,11 +28,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA */
 #include <mysql/components/services/defs/event_tracking_common_defs.h>
 #include <mysql/components/services/mysql_string.h>
 #include <sql_string.h>
+#include "parser/sql_digest.h"
 #include "sql/command_mapping.h"
 #include "sql/current_thd.h"
 #include "sql/mysqld.h"
 #include "sql/sql_class.h"
-#include "sql/sql_digest.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_locale.h"
 #include "sql/sql_rewrite.h"

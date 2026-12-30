@@ -40,7 +40,7 @@
 #include "sql/derror.h"
 #include "sql/item.h"
 #include "sql/item_subselect.h"
-#include "sql/lexer_yystype.h"
+#include "parser/lexer_yystype.h"
 #include "sql/opt_hints.h"
 #include "sql/parse_tree_helpers.h"  // check_resource_group_name_len
 #include "sql/parse_tree_hints.h"

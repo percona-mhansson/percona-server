@@ -20,7 +20,7 @@ The lexer now gets everything from a new `LexerContext` interface instead of `TH
 ## Differences from the plan's wording
 
 - **Optimizer hints:** the hints grammar ([sql/sql_hints.yy](../sql/sql_hints.yy)) still needs `THD`, so hint parsing is a hook. The lexer finds `/*+` and calls `parse_optimizer_hints()`, and the server's implementation runs the existing `Hint_scanner` code. A client without hint support can return false, and the lexer then reads the hint as an ordinary comment.
-- **No digest sink yet:** `m_digest` stays as it is. It doesn't depend on `THD`, and putting the digest behind a sink interface is Phase 1, step 3.
+- **No digest sink:** `m_digest` stays as it is. It doesn't depend on `THD`, and the digest code itself moves to `parser/` in Phase 1, step 3.
 - **No error callback:** the lexer never raises errors itself. It returns `ABORT_SYM` and the parser reports them.
 - **Still on `THD`:** `my_sql_parser_lex()`, the entry point Bison calls. It checks whether the session has been killed or disconnected and reads the parser's diagnostics area. That's server work and stays in `sql/` when the lexer moves into `parser/` (Phase 1, step 4).
 

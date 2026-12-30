@@ -24,7 +24,7 @@
 #ifndef SQL_DIGEST_STREAM_H
 #define SQL_DIGEST_STREAM_H
 
-#include "sql/sql_digest.h"
+#include "parser/sql_digest.h"
 
 union Lexer_yystype;
 

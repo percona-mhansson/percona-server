@@ -24,10 +24,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301  USA */
 #include "sql/statement/statement_runnable.h"
 
 #include "mysql/psi/mysql_ps.h"  // MYSQL_EXECUTE_PS
+#include "parser/sql_digest_stream.h"
 #include "sql/sp_head.h"
 #include "sql/sp_rcontext.h"
 #include "sql/sql_class.h"
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_parse.h"  // sql_command_flags
 #include "sql/statement/utils.h"

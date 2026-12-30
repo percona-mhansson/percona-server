@@ -36,12 +36,12 @@
 #include "my_inttypes.h"  // TODO: replace with cstdint
 #include "my_time.h"      // interval_type
 #include "mysql_time.h"
+#include "parser/lexer_yystype.h"  // Lexer_yystype
 #include "sql/comp_creator.h"
 #include "sql/field.h"
 #include "sql/handler.h"
-#include "sql/item_create.h"    // Cast_target
-#include "sql/key_spec.h"       // keytype, fk_option
-#include "sql/lexer_yystype.h"  // Lexer_yystype
+#include "sql/item_create.h"  // Cast_target
+#include "sql/key_spec.h"     // keytype, fk_option
 #include "sql/mem_root_array.h"
 #include "sql/olap.h"
 #include "sql/opt_hints.h"  // opt_hints_enum

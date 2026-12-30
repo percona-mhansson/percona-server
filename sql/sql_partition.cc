@@ -71,6 +71,7 @@
 #include "mysql_time.h"
 #include "mysqld_error.h"
 #include "nulls.h"
+#include "parser/sql_digest_stream.h"
 #include "sql/create_field.h"
 #include "sql/current_thd.h"
 #include "sql/debug_sync.h"  // DEBUG_SYNC
@@ -93,7 +94,6 @@
 #include "sql/sql_base.h"   // wait_while_table_is_used
 #include "sql/sql_class.h"  // THD
 #include "sql/sql_const.h"
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_lex.h"
 #include "sql/sql_list.h"

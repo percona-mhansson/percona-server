@@ -123,6 +123,7 @@
 #include "mysql/psi/mysql_transaction.h"
 #include "mysql/psi/psi_statement.h"
 #include "mysqld_error.h"
+#include "parser/sql_digest_stream.h"
 #include "prealloced_array.h"
 #include "sql/auth/auth_common.h"
 #include "sql/auth/sql_security_ctx.h"
@@ -157,7 +158,6 @@
 #include "sql/sql_connect.h"  //update_global_user_stats
 #include "sql/sql_data_change.h"
 #include "sql/sql_db.h"  // load_db_opt_by_name
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_error.h"
 #include "sql/sql_exchange.h"  // sql_exchange
 #include "sql/sql_foreign_key_constraint.h"

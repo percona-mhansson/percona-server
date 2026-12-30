@@ -42,6 +42,7 @@
 #include "mysql/strings/m_ctype.h"
 #include "mysql_com.h"
 #include "mysqld_error.h"
+#include "parser/sql_digest_stream.h"
 #include "prealloced_array.h"  // Prealloced_array
 #include "scope_guard.h"
 #include "sql/auth/auth_acls.h"
@@ -67,7 +68,6 @@
 #include "sql/sql_audit.h"
 #include "sql/sql_base.h"  // open_temporary_tables
 #include "sql/sql_const.h"
-#include "sql/sql_digest_stream.h"
 #include "sql/sql_parse.h"    // parse_sql
 #include "sql/sql_prepare.h"  // Reprepare_observer
 #include "sql/sql_profile.h"

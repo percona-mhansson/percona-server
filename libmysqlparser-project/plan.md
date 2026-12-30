@@ -28,10 +28,10 @@
 3. Use the `bison -Wcounterexamples` conflict count as a CI gate, so the grammar's conflict state cannot change silently.
 
 ### Phase 1: Build a standalone lexer (about 1–2 months)
-1. Add a `LexerContext` interface to replace `THD*` in `Lex_input_stream`. It goes into a new `parser/` top-level directory ([parser/lexer_context.h](parser/lexer_context.h)); the server's implementation, `ServerLexerContext`, stays in `sql/`. It supplies `sql_mode` bits, the charset, the server version, the digest sink, warning and error callbacks, and a memory allocator.
+1. Add a `LexerContext` interface to replace `THD*` in `Lex_input_stream`. It goes into a new `parser/` top-level directory ([parser/lexer_context.h](parser/lexer_context.h)); the server's implementation, `ServerLexerContext`, stays in `sql/`. It supplies `sql_mode` bits, the charset, the server version, warning and error callbacks, and a memory allocator.
 2. Move the keyword tables (`lex.h`, `sql_lex_hash`, `lex_token`) and the code generators into `parser/`. The token numbers stay in the grammar's `%token` declarations: they are already explicit and frozen, so the generators keep taking them from Bison's `sql_yacc.h`.
-3. Move digest computation ([sql_digest.cc](sql/sql_digest.cc)) behind a sink interface so the library can produce digests without Performance Schema.
-4. Split the lexer out of [sql_lex.h](sql/sql_lex.h) and [sql_lex.cc](sql/sql_lex.cc), where it is mixed with `LEX`, and move it into `parser/` as the `mysqlparser_lexer` CMake target. This covers `Lex_input_stream`, `lex_one_token()` and its helpers. `my_sql_parser_lex()`, the entry point Bison calls, stays in `sql/`, because it checks the session's kill state and diagnostics area. The digest calls go through the sink from step 3.
+3. Move digest computation ([parser/sql_digest.cc](parser/sql_digest.cc)) into `parser/`. It doesn't depend on Performance Schema, which only receives the finished digest; its one server dependency is the `max_digest_length` global, which stays in the server.
+4. Split the lexer out of [sql_lex.h](sql/sql_lex.h) and [sql_lex.cc](sql/sql_lex.cc), where it is mixed with `LEX`, and move it into `parser/` as the `mysqlparser_lexer` CMake target. This covers `Lex_input_stream`, `lex_one_token()` and its helpers. `my_sql_parser_lex()`, the entry point Bison calls, stays in `sql/`, because it checks the session's kill state and diagnostics area.
 
 ### Phase 2: Make every grammar action build only `PT_*` nodes (the bulk of the work; 6–12 months, can be done step by step)
 1. Work through the Phase 0 inventory one statement family at a time, roughly in this order: DML, then DDL, admin and SET, then replication, then SP and triggers. For each action:

@@ -89,8 +89,6 @@ class String;
 */
 #define DIGEST_HASH_SIZE 32
 
-ulong get_max_digest_length();
-
 /**
   Structure to store token count/array for a statement
   on which digest is to be calculated.

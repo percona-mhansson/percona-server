@@ -111,7 +111,7 @@ Note: YYTHD is passed as an argument to yyparse(), and subsequently to yylex().
 #include "sql/keycaches.h"
 #include "parser/lex_symbol.h"
 #include "parser/lex_token.h"
-#include "sql/lexer_yystype.h"
+#include "parser/lexer_yystype.h"
 #include "sql/mdl.h"
 #include "sql/mem_root_array.h"
 #include "sql/mysqld.h"
